@@ -1,36 +1,52 @@
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 namespace AsignacionPedidos;
 
-// M1: restaurantes que ofrecen el producto y están disponibles (REQ-01)
+// M1: filtra los restaurantes que están disponibles y ofrecen todos los productos
+//     del pedido (REQ-01). La lista de productos puede tener uno o varios elementos.
 public class ModuloElegibilidad
 {
     public List<Restaurante> ObtenerElegibles(Pedido pedido, IEnumerable<Restaurante> restaurantes)
-        => restaurantes
-            .Where(r => r.Disponible && r.OfreceProducto(pedido.Producto))
-            .ToList();
-}
-
-// M2: tiempo estimado según el producto y la carga vigente (REQ-04)
-public class ModuloEstimador
-{
-    public double EstimarTiempo(Restaurante restaurante, string producto)
     {
-        double tiempoBase = restaurante.TiemposPreparacion[producto];
-        return tiempoBase * (1 + restaurante.Carga);
+        // ProductosEfectivos lanza ArgumentException si el pedido no tiene productos válidos
+        var productos = pedido.ProductosEfectivos;
+        return restaurantes
+            .Where(r => r.Disponible && productos.All(p => r.OfreceProducto(p)))
+            .ToList();
     }
 }
 
-// M3: puntaje multiobjetivo y orden de los restaurantes (REQ-02)
+// M2: calcula el tiempo estimado de preparación según el/los producto(s)
+//     y el factor de carga actual del restaurante (REQ-04).
+public class ModuloEstimador
+{
+    // Usa TiempoDeProducto (lanza ArgumentException si falta) en vez del indexador directo
+    public double EstimarTiempo(Restaurante restaurante, IReadOnlyList<string> productos)
+    {
+        double tiempoBase = productos.Sum(p => restaurante.TiempoDeProducto(p));
+        return tiempoBase * (1 + restaurante.Carga);
+    }
+
+    // Sobrecarga para un único producto
+    public double EstimarTiempo(Restaurante restaurante, string producto)
+        => EstimarTiempo(restaurante, new[] { producto });
+}
+
+// M3: calcula el puntaje multiobjetivo (tiempo + carga) y ordena los restaurantes
+//     elegibles de mejor a peor opción (REQ-02).
 public class ModuloEvaluador
 {
     private readonly ConfiguracionHeuristica _config;
-    private readonly ModuloEstimador _estimador;
+    private readonly ModuloEstimador         _estimador;
+
+    private const double ToleranciaSum = 1e-9;
 
     public ModuloEvaluador(ConfiguracionHeuristica config, ModuloEstimador estimador)
     {
-        _config = config;
+        _config    = config;
         _estimador = estimador;
     }
 
@@ -38,55 +54,228 @@ public class ModuloEvaluador
     {
         if (elegibles.Count == 0) return new List<Opcion>();
 
-        var opciones = elegibles.Select(r => new Opcion
+        // Valida pesos justo antes de usarlos (aquí ya están los dos asignados)
+        double suma = _config.SumaPesos;
+        if (_config.PesoTiempo == 0 && _config.PesoCarga == 0)
+            throw new InvalidOperationException(
+                "PesoTiempo y PesoCarga no pueden ser ambos 0: el ranking quedaría solo por Id.");
+        if (Math.Abs(suma - 1.0) > ToleranciaSum)
+            throw new InvalidOperationException(
+                $"La suma de PesoTiempo ({_config.PesoTiempo}) + PesoCarga ({_config.PesoCarga}) " +
+                $"debe ser 1.0 (suma actual: {suma:F10}).");
+
+        var productos = pedido.ProductosEfectivos;
+        var opciones  = elegibles.Select(r => new Opcion
         {
-            Restaurante = r,
-            TiempoEstimado = _estimador.EstimarTiempo(r, pedido.Producto),
-            Carga = r.Carga
+            Restaurante    = r,
+            TiempoEstimado = _estimador.EstimarTiempo(r, productos),
+            Carga          = r.Carga
         }).ToList();
 
         double maxTiempo = opciones.Max(o => o.TiempoEstimado);
         foreach (var o in opciones)
         {
-            double tiempoNormalizado = maxTiempo == 0 ? 0 : o.TiempoEstimado / maxTiempo;
-            o.Puntaje = _config.PesoTiempo * tiempoNormalizado + _config.PesoCarga * o.Carga;
+            double tiempoNorm = maxTiempo == 0 ? 0 : o.TiempoEstimado / maxTiempo;
+            o.Puntaje = _config.PesoTiempo * tiempoNorm + _config.PesoCarga * o.Carga;
         }
 
         return opciones.OrderBy(o => o.Puntaje).ThenBy(o => o.Restaurante.Id).ToList();
     }
 }
 
-// M4: respeta la elección del cliente, la capacidad y la cola de espera (REQ-03)
+// M4: aplica las reglas de capacidad, respeta la elección del cliente y mantiene
+//     la cola de espera con orden FIFO (REQ-03).
 public class ModuloCapacidad
 {
-    public Resultado Decidir(Pedido pedido, List<Opcion> opciones)
+    // Cola como LinkedList para recorrer y saltarse pedidos bloqueados sin perder el orden FIFO
+    private readonly LinkedList<Pedido> _colaEspera = new();
+
+    // Set de Ids registrados para detectar pedidos duplicados
+    private readonly HashSet<int> _pedidosRegistrados = new();
+
+    public IReadOnlyCollection<Pedido> ColaEspera => _colaEspera;
+
+    public Resultado Decidir(Pedido pedido, List<Opcion> opciones,
+        IEnumerable<Restaurante>? todosLosRestaurantes = null,
+        long tiempoEjecucionNs = 0, double tiempoEsperaEnCola = 0)
     {
+        // Detecta pedido duplicado
+        if (_pedidosRegistrados.Contains(pedido.Id))
+            throw new InvalidOperationException(
+                $"El pedido con Id={pedido.Id} ya fue procesado o está en cola.");
+
         if (opciones.Count == 0)
-            return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0,
-                "Ningún restaurante disponible ofrece el producto");
+        {
+            string motivo = ResolverMotivoSinOpciones(pedido, todosLosRestaurantes);
+            _pedidosRegistrados.Add(pedido.Id);
+            return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
+                tiempoEjecucionNs, tiempoEsperaEnCola);
+        }
 
         Opcion? elegida = null;
 
         if (pedido.RestauranteElegidoId.HasValue)
         {
-            var preferida = opciones.FirstOrDefault(o => o.Restaurante.Id == pedido.RestauranteElegidoId.Value);
-            if (preferida != null)
+            var preferida = opciones.FirstOrDefault(
+                o => o.Restaurante.Id == pedido.RestauranteElegidoId.Value);
+
+            if (preferida == null)
             {
-                if (!preferida.Restaurante.TieneCapacidad)
-                    return Resultado.Crear(pedido, EstadoPedido.EnEspera, preferida.Restaurante,
-                        preferida.TiempoEstimado, "El restaurante elegido está lleno: el pedido espera");
-                elegida = preferida;
+                // El restaurante elegido no está en los elegibles:
+                // puede estar cerrado, no ofrecer el producto, o no existir.
+                // Si hay otro elegible con cupo, igual rechazamos (no redirigimos sin avisar).
+                string motivo = ResolverMotivoRestauranteNoEnElegibles(
+                    pedido.RestauranteElegidoId.Value, todosLosRestaurantes,
+                    pedido.ProductosEfectivos);
+                _pedidosRegistrados.Add(pedido.Id);
+                return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
+                    tiempoEjecucionNs, tiempoEsperaEnCola);
             }
+
+            if (!preferida.Restaurante.TieneCapacidad)
+            {
+                _colaEspera.AddLast(pedido);
+                _pedidosRegistrados.Add(pedido.Id);
+                return Resultado.Crear(pedido, EstadoPedido.EnEspera, preferida.Restaurante,
+                    preferida.TiempoEstimado,
+                    "El restaurante elegido está lleno: pedido en cola de espera",
+                    tiempoEjecucionNs, tiempoEsperaEnCola);
+            }
+
+            elegida = preferida;
         }
 
         elegida ??= opciones.FirstOrDefault(o => o.Restaurante.TieneCapacidad);
 
         if (elegida == null)
-            return Resultado.Crear(pedido, EstadoPedido.EnEspera, null, opciones[0].TiempoEstimado,
-                "Ningún restaurante tiene capacidad: el pedido espera");
+        {
+            _colaEspera.AddLast(pedido);
+            _pedidosRegistrados.Add(pedido.Id);
+            return Resultado.Crear(pedido, EstadoPedido.EnEspera, null,
+                opciones[0].TiempoEstimado,
+                "Ningún restaurante tiene capacidad: pedido en cola de espera",
+                tiempoEjecucionNs, tiempoEsperaEnCola);
+        }
 
         elegida.Restaurante.PedidosActivos++;
+        _pedidosRegistrados.Add(pedido.Id);
         return Resultado.Crear(pedido, EstadoPedido.Asignado, elegida.Restaurante,
-            elegida.TiempoEstimado, "Asignado");
+            elegida.TiempoEstimado, "Asignado",
+            tiempoEjecucionNs, tiempoEsperaEnCola);
+    }
+
+    /// <summary>
+    /// Libera un slot en el restaurante indicado y procesa TODOS los pedidos de la
+    /// cola que puedan asignarse ahora, respetando el orden FIFO.
+    /// Los pedidos cuyo restaurante elegido se cerró se sacan con SinOpciones.
+    /// </summary>
+    /// <returns>
+    /// Lista con un <see cref="Resultado"/> por cada pedido procesado (asignado o SinOpciones).
+    /// Vacía si la cola estaba vacía o ningún pedido pudo asignarse todavía.
+    /// </returns>
+    public List<Resultado> LiberarYReasignar(int restauranteId,
+        IEnumerable<Restaurante> restaurantes,
+        ModuloElegibilidad m1, ModuloEvaluador m3)
+    {
+        var restaurantesList = restaurantes.ToList();
+        var restaurante = restaurantesList.FirstOrDefault(r => r.Id == restauranteId);
+
+        if (restaurante == null)
+            throw new ArgumentException(
+                $"No existe ningún restaurante con Id={restauranteId}.", nameof(restauranteId));
+
+        if (restaurante.PedidosActivos > 0)
+            restaurante.PedidosActivos--;
+
+        var resultados = new List<Resultado>();
+
+        if (_colaEspera.Count == 0) return resultados;
+
+        var nodo = _colaEspera.First;
+        while (nodo != null)
+        {
+            var pedido    = nodo.Value;
+            var siguiente = nodo.Next;
+
+            var sw = Stopwatch.StartNew();
+            var elegibles = m1.ObtenerElegibles(pedido, restaurantesList);
+            sw.Stop();
+
+            double esperaSegundos =
+                (DateTime.UtcNow - pedido.HoraIngreso).TotalSeconds;
+
+            // El restaurante elegido ya no está en los elegibles (cerrado o sin producto)
+            if (pedido.RestauranteElegidoId.HasValue && elegibles.Count == 0)
+            {
+                _colaEspera.Remove(nodo);
+                _pedidosRegistrados.Remove(pedido.Id);
+                string motivo = ResolverMotivoRestauranteNoEnElegibles(
+                    pedido.RestauranteElegidoId.Value, restaurantesList,
+                    pedido.ProductosEfectivos);
+                _pedidosRegistrados.Add(pedido.Id);
+                resultados.Add(Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
+                    sw.ElapsedTicks * 100, esperaSegundos));
+                nodo = siguiente;
+                continue;
+            }
+
+            var opciones = m3.Evaluar(pedido, elegibles);
+
+            bool puedeAsignarse = opciones.Any(o =>
+                (!pedido.RestauranteElegidoId.HasValue && o.Restaurante.TieneCapacidad) ||
+                (pedido.RestauranteElegidoId.HasValue
+                    && o.Restaurante.Id == pedido.RestauranteElegidoId.Value
+                    && o.Restaurante.TieneCapacidad));
+
+            if (puedeAsignarse)
+            {
+                _colaEspera.Remove(nodo);
+                _pedidosRegistrados.Remove(pedido.Id);
+                resultados.Add(Decidir(pedido, opciones, restaurantesList,
+                    sw.ElapsedTicks * 100, esperaSegundos));
+            }
+
+            nodo = siguiente;
+        }
+
+        return resultados;
+    }
+
+    // ── Helpers privados para mensajes de rechazo ─────────────────────────────
+
+    private static string ResolverMotivoSinOpciones(
+        Pedido pedido, IEnumerable<Restaurante>? todos)
+    {
+        if (todos == null)
+            return "Ningún restaurante disponible ofrece el/los producto(s)";
+
+        var restaurantesList = todos.ToList();
+        if (!restaurantesList.Any())
+            return "No hay restaurantes registrados";
+
+        var productos = pedido.ProductosEfectivos;
+        bool algunoCerrado     = restaurantesList.Any(r => !r.Disponible);
+        bool algunoSinProducto = restaurantesList
+            .Any(r => r.Disponible && !productos.All(p => r.OfreceProducto(p)));
+
+        if (algunoCerrado && algunoSinProducto)
+            return "No hay restaurantes elegibles: algunos están cerrados y otros no ofrecen el/los producto(s)";
+        if (algunoCerrado)
+            return "No hay restaurantes elegibles: todos los disponibles están cerrados";
+        return "No hay restaurantes elegibles: ninguno ofrece el/los producto(s) del pedido";
+    }
+
+    private static string ResolverMotivoRestauranteNoEnElegibles(
+        int elegidoId, IEnumerable<Restaurante>? todos, IReadOnlyList<string> productos)
+    {
+        if (todos == null)
+            return "El restaurante elegido no está disponible o no ofrece el/los producto(s)";
+
+        var r = todos.FirstOrDefault(x => x.Id == elegidoId);
+        if (r == null)
+            return $"El restaurante elegido (Id={elegidoId}) no existe";
+        if (!r.Disponible)
+            return $"El restaurante elegido '{r.Nombre}' está cerrado";
+        return $"El restaurante elegido '{r.Nombre}' no ofrece el/los producto(s) del pedido";
     }
 }
