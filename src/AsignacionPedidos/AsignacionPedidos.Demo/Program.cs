@@ -107,7 +107,7 @@ if (reasignados.Count > 0)
     foreach (var r in reasignados)
         Console.WriteLine($"  Reasignado → Pedido {r.PedidoId}: {r.Estado} en " +
                           $"{r.RestauranteNombre} ({r.TiempoEstimado:F1} min) | " +
-                          $"Espera: {r.TiempoEsperaEnCola:F2}s | CPU: {r.TiempoEjecucionNs} ns");
+                          $"Espera: {r.TiempoEsperaEnColaMin:F2}s | CPU: {r.TiempoEjecucionNs} ns");
 else
     Console.WriteLine("  Ningún pedido pudo reasignarse aún.");
 

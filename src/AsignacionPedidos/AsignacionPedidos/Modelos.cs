@@ -5,6 +5,25 @@ using System.Linq;
 
 namespace AsignacionPedidos;
 
+// ── Reloj simulable (punto 4) ─────────────────────────────────────────────────
+// Permite inyectar un reloj falso en pruebas sin cambiar las firmas de los módulos.
+public interface IReloj
+{
+    /// <summary>Instante actual en minutos (puede ser tiempo real convertido o simulado).</summary>
+    double AhoraEnMinutos { get; }
+}
+
+/// <summary>Reloj real: convierte DateTime.UtcNow a minutos desde el inicio de la época Unix.</summary>
+public sealed class RelojReal : IReloj
+{
+    public static readonly IReloj Instancia = new RelojReal();
+    private RelojReal() { }
+    public double AhoraEnMinutos =>
+        (DateTime.UtcNow - DateTime.UnixEpoch).TotalMinutes;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 public class Restaurante
 {
     public int Id { get; set; }
@@ -39,7 +58,7 @@ public class Restaurante
             _tiemposPreparacion.Clear();
             if (value == null) return;
             foreach (var kv in value)
-                AgregarProducto(kv.Key, kv.Value); // normaliza y valida al copiar
+                AgregarProducto(kv.Key, kv.Value);
         }
     }
 
@@ -91,16 +110,18 @@ public class Pedido
     public List<string>? Productos { get; set; }
 
     /// <summary>
-    /// Tiempo máximo en minutos que el cliente acepta esperar (SLA).
+    /// Tiempo máximo en minutos que el cliente acepta esperar desde que llega el pedido
+    /// hasta que se le entrega (incluye espera en cola + preparación). SLA.
     /// Null = sin compromiso definido.
     /// </summary>
     public double? TiempoComprometido { get; set; }
 
-    /// <summary>Momento en que el pedido entró al sistema (UTC). Se asigna al crear el pedido.</summary>
-    public DateTime HoraIngreso { get; set; } = DateTime.UtcNow;
+    /// <summary>
+    /// Momento de ingreso del pedido al sistema, en minutos (misma unidad que IReloj).
+    /// Se asigna desde los asignadores al recibir el pedido.
+    /// </summary>
+    public double HoraIngresoMin { get; set; }
 
-    // Devuelve la lista efectiva validada:
-    // - Lanza ArgumentException si queda vacía o contiene nulos/blancos.
     public IReadOnlyList<string> ProductosEfectivos
     {
         get
@@ -146,52 +167,54 @@ public class Resultado
     public EstadoPedido Estado { get; set; }
     public int? RestauranteId { get; set; }
     public string RestauranteNombre { get; set; } = "-";
+
+    /// <summary>Tiempo estimado de preparación (minutos).</summary>
     public double TiempoEstimado { get; set; }
     public string Motivo { get; set; } = "";
 
     // ── Métricas para el Sprint 4 ──────────────────────────────────────────
 
     /// <summary>
-    /// Momento en que se tomó la decisión de asignación (UTC).
-    /// Permite calcular el tiempo de espera en cola: HoraDecision - Pedido.HoraIngreso.
-    /// </summary>
-    public DateTime HoraDecision { get; set; } = DateTime.UtcNow;
-
-    /// <summary>
-    /// Tiempo que el pedido estuvo en cola antes de ser procesado (segundos).
+    /// Tiempo que el pedido estuvo en cola antes de ser procesado (minutos).
     /// 0 si fue asignado directamente sin pasar por cola.
+    /// Misma unidad que TiempoEstimado y TiempoComprometido.
     /// </summary>
-    public double TiempoEsperaEnCola { get; set; }
+    public double TiempoEsperaEnColaMin { get; set; }
 
     /// <summary>
-    /// Indica si el tiempo estimado de entrega está dentro del TiempoComprometido del pedido.
-    /// Null si el pedido no tiene TiempoComprometido definido.
+    /// Indica si (espera en cola + tiempo estimado de preparación) está dentro del
+    /// TiempoComprometido del pedido. Null si el pedido no tiene TiempoComprometido.
     /// </summary>
     public bool? DentroDelSLA { get; set; }
 
     /// <summary>
-    /// Tiempo de CPU que tardó el motor de asignación en tomar la decisión (nanosegundos).
-    /// Se asigna desde el asignador mediante Stopwatch.
+    /// Tiempo que tardó el motor de asignación en tomar la decisión (nanosegundos).
+    /// Calculado con Stopwatch.ElapsedTicks * 1_000_000_000L / Stopwatch.Frequency.
     /// </summary>
     public long TiempoEjecucionNs { get; set; }
 
     public static Resultado Crear(Pedido pedido, EstadoPedido estado,
-        Restaurante? restaurante, double tiempo, string motivo,
-        long tiempoEjecucionNs = 0, double tiempoEsperaEnCola = 0) => new()
+        Restaurante? restaurante, double tiempoEstimado, string motivo,
+        long tiempoEjecucionNs = 0, double tiempoEsperaEnColaMin = 0)
     {
-        PedidoId          = pedido.Id,
-        Estado            = estado,
-        RestauranteId     = restaurante?.Id,
-        RestauranteNombre = restaurante?.Nombre ?? "-",
-        TiempoEstimado    = tiempo,
-        Motivo            = motivo,
-        HoraDecision      = DateTime.UtcNow,
-        TiempoEjecucionNs = tiempoEjecucionNs,
-        TiempoEsperaEnCola = tiempoEsperaEnCola,
-        DentroDelSLA      = pedido.TiempoComprometido.HasValue
-                                ? tiempo <= pedido.TiempoComprometido.Value
-                                : null
-    };
+        // SLA: espera en cola + preparación <= TiempoComprometido
+        bool? dentroDelSla = pedido.TiempoComprometido.HasValue
+            ? (tiempoEsperaEnColaMin + tiempoEstimado) <= pedido.TiempoComprometido.Value
+            : null;
+
+        return new Resultado
+        {
+            PedidoId            = pedido.Id,
+            Estado              = estado,
+            RestauranteId       = restaurante?.Id,
+            RestauranteNombre   = restaurante?.Nombre ?? "-",
+            TiempoEstimado      = tiempoEstimado,
+            Motivo              = motivo,
+            TiempoEjecucionNs   = tiempoEjecucionNs,
+            TiempoEsperaEnColaMin = tiempoEsperaEnColaMin,
+            DentroDelSLA        = dentroDelSla,
+        };
+    }
 }
 
 // Pesos de la función multiobjetivo (en el Sprint 3 pasarán al Módulo 5).

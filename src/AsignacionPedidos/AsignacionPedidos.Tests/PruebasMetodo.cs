@@ -404,35 +404,77 @@ public class PruebasMetodo
 
     // ── Métricas Sprint 4 ─────────────────────────────────────────────────────
 
-    [Fact]
-    public void Resultado_TiempoEjecucionNs_EsPositivo()
+    // Reloj simulado para pruebas deterministas
+    private sealed class RelojFijo : IReloj
     {
-        var r1 = Crear(1, 3);
-        var resultado = new AsignadorHeuristico().Asignar(Hamburguesa(), new[] { r1 });
+        public double AhoraEnMinutos { get; set; }
+    }
 
-        Assert.True(resultado.TiempoEjecucionNs >= 0);
+    [Fact]
+    public void Resultado_TiempoEjecucionNs_EsMayorQueZero()
+    {
+        // Verifica que la fórmula ns da un valor positivo real (no 0 ni negativo)
+        var r1 = Crear(1, 3);
+        var heuristica = new AsignadorHeuristico().Asignar(Hamburguesa(id: 1), new[] { r1 });
+        var r2 = Crear(1, 3); // restaurante fresco para FCFS
+        var fcfs = new AsignadorFcfs().Asignar(Hamburguesa(id: 2), new[] { r2 });
+
+        Assert.True(heuristica.TiempoEjecucionNs > 0,
+            $"Heurística: TiempoEjecucionNs={heuristica.TiempoEjecucionNs}");
+        Assert.True(fcfs.TiempoEjecucionNs > 0,
+            $"FCFS: TiempoEjecucionNs={fcfs.TiempoEjecucionNs}");
     }
 
     [Fact]
     public void Resultado_DentroDelSLA_CuandoTiempoComprometidoDefinido()
     {
-        var r1 = Crear(1, 3, tiempo: 8); // tiempo estimado = 8 min (carga 0)
+        // Tiempo estimado = 8 min, espera = 0 → 0 + 8 = 8 ≤ 10 → dentro del SLA
+        var r1 = Crear(1, 3, tiempo: 8);
         var pedido = new Pedido { Id = 1, Producto = "Hamburguesa", TiempoComprometido = 10.0 };
 
         var resultado = new AsignadorHeuristico().Asignar(pedido, new[] { r1 });
 
-        Assert.True(resultado.DentroDelSLA == true); // 8 <= 10
+        Assert.True(resultado.DentroDelSLA == true);
     }
 
     [Fact]
     public void Resultado_FueraDelSLA_CuandoTiempoExcede()
     {
-        var r1 = Crear(1, 3, tiempo: 15); // tiempo estimado = 15 min
+        // Tiempo estimado = 15 min > SLA 10 min
+        var r1 = Crear(1, 3, tiempo: 15);
         var pedido = new Pedido { Id = 1, Producto = "Hamburguesa", TiempoComprometido = 10.0 };
 
         var resultado = new AsignadorHeuristico().Asignar(pedido, new[] { r1 });
 
-        Assert.True(resultado.DentroDelSLA == false); // 15 > 10
+        Assert.True(resultado.DentroDelSLA == false);
+    }
+
+    [Fact]
+    public void Resultado_DentroDelSLA_IncluyeEsperaEnCola()
+    {
+        // SLA = 15 min, espera en cola = 8 min, preparación = 8 min → 16 > 15 → fuera del SLA
+        var reloj = new RelojFijo { AhoraEnMinutos = 0 };
+        var r1 = Crear(1, 1, activos: 1, tiempo: 8); // lleno al inicio
+        var restaurantes = new List<Restaurante> { r1 };
+        var asignador = new AsignadorHeuristico(reloj: reloj);
+
+        // Pedido llega a t=0, queda en cola
+        var pedido = new Pedido
+        {
+            Id = 1, Producto = "Hamburguesa",
+            TiempoComprometido = 15.0
+        };
+        asignador.Asignar(pedido, restaurantes);
+
+        // Pasan 8 minutos (simulados) y se libera un slot
+        reloj.AhoraEnMinutos = 8.0;
+        var reasignados = asignador.LiberarYReasignar(1, restaurantes);
+
+        Assert.Single(reasignados);
+        var r = reasignados[0];
+        Assert.Equal(EstadoPedido.Asignado, r.Estado);
+        Assert.InRange(r.TiempoEsperaEnColaMin, 7.9, 8.1);         // ≈ 8 min de espera
+        Assert.True(r.DentroDelSLA == false);                       // 8+8=16 > 15
     }
 
     [Fact]
@@ -440,8 +482,76 @@ public class PruebasMetodo
     {
         var r1 = Crear(1, 3);
         var resultado = new AsignadorHeuristico().Asignar(Hamburguesa(), new[] { r1 });
-
         Assert.Null(resultado.DentroDelSLA);
+    }
+
+    [Fact]
+    public void Fcfs_TiempoEsperaEnColaMin_EsPropagadoAlReasignar()
+    {
+        // Verifica que FCFS también calcula TiempoEsperaEnColaMin (≠ 0) al reasignar
+        var reloj = new RelojFijo { AhoraEnMinutos = 0 };
+        var r1 = Crear(1, 1, activos: 1);
+        var restaurantes = new List<Restaurante> { r1 };
+        var fcfs = new AsignadorFcfs(reloj);
+
+        fcfs.Asignar(Hamburguesa(id: 1), restaurantes);
+
+        reloj.AhoraEnMinutos = 5.0; // 5 minutos después
+        var reasignados = fcfs.LiberarYReasignar(1, restaurantes);
+
+        Assert.Single(reasignados);
+        Assert.True(reasignados[0].TiempoEsperaEnColaMin >= 4.9,
+            $"TiempoEsperaEnColaMin={reasignados[0].TiempoEsperaEnColaMin}");
+    }
+
+    [Fact]
+    public void M4_RestauranteEnColaSeCierra_OtroElegibleDisponible_DevuelveSinOpciones()
+    {
+        // R1 lleno (el elegido va a cola), R2 disponible con cupo.
+        // R1 se cierra DESPUÉS de que el pedido entró a cola.
+        // Al liberar R1, el pedido debe salir con SinOpciones (mensaje "cerrado"),
+        // NO quedarse esperando ni asignarse a R2 sin avisar.
+        var r1 = Crear(1, 1, activos: 1);
+        var r2 = Crear(2, 3); // disponible con cupo
+        var restaurantes = new List<Restaurante> { r1, r2 };
+        var asignador = new AsignadorHeuristico();
+
+        // Pedido prefiere R1 → va a cola porque está lleno
+        asignador.Asignar(Hamburguesa(id: 1, elegido: 1), restaurantes);
+        Assert.Single(asignador.ModuloCapacidad.ColaEspera);
+
+        // R1 se cierra
+        r1.Disponible = false;
+
+        // Liberar slot de R1: el pedido ya no puede ir a su elegido (cerrado)
+        // R2 tiene cupo pero el sistema NO debe redirigir silenciosamente
+        var resultados = asignador.LiberarYReasignar(1, restaurantes);
+
+        Assert.Single(resultados);
+        Assert.Equal(EstadoPedido.SinOpciones, resultados[0].Estado);
+        Assert.Contains("cerrado", resultados[0].Motivo, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(asignador.ModuloCapacidad.ColaEspera);
+    }
+
+    [Fact]
+    public void Fcfs_RestauranteEnColaSeCierra_OtroElegibleDisponible_DevuelveSinOpciones()
+    {
+        var r1 = Crear(1, 1, activos: 1);
+        var r2 = Crear(2, 3); // disponible con cupo
+        var restaurantes = new List<Restaurante> { r1, r2 };
+        var fcfs = new AsignadorFcfs();
+
+        fcfs.Asignar(Hamburguesa(id: 1, elegido: 1), restaurantes);
+        Assert.Single(fcfs.ColaEspera);
+
+        r1.Disponible = false;
+
+        var resultados = fcfs.LiberarYReasignar(1, restaurantes);
+
+        Assert.Single(resultados);
+        Assert.Equal(EstadoPedido.SinOpciones, resultados[0].Estado);
+        Assert.Contains("cerrado", resultados[0].Motivo, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fcfs.ColaEspera);
     }
 
     // ── Pedido duplicado ──────────────────────────────────────────────────────
