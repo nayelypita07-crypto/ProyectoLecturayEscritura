@@ -1,0 +1,164 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Asignación Dinámica de Pedidos";
+}
+
+<div class="container mt-4">
+    <h2 class="mb-4">Sistema de Asignación Dinámica de Pedidos (Heurística)</h2>
+
+    @if (Model.UltimoResultado != null)
+    {
+        var alerta = Model.UltimoResultado.Estado == AsignacionPedidos.EstadoPedido.Asignado ? "alert-success" : "alert-warning";
+        <div class="alert @alerta">
+            <strong>Pedido #@Model.UltimoResultado.PedidoId (@Model.UltimoResultado.Estado):</strong>
+            Restaurante: <b>@Model.UltimoResultado.RestauranteNombre</b> |
+            Tiempo estimado: <b>@Model.UltimoResultado.TiempoEstimado.ToString("F1") min</b> |
+            Motivo: @Model.UltimoResultado.Motivo
+        </div>
+    }
+
+    <div class="row">
+        <div class="col-md-7">
+            <div class="card mb-4">
+                <div class="card-header bg-primary text-white">1. Nuevo Pedido (Vista Cliente)</div>
+                <div class="card-body">
+                    <form method="post" asp-page-handler="Consultar" class="row g-2 align-items-end mb-3">
+                        <div class="col-md-8">
+                            <label class="form-label">Elige un producto:</label>
+                            <select asp-for="ProductoSeleccionado" class="form-select">
+                                @foreach (var prod in Model.Interfaz.ObtenerCatalogoProductos())
+                                {
+                                    <option value="@prod">@prod</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <button type="submit" class="btn btn-outline-primary w-100">Evaluar Opciones</button>
+                        </div>
+                    </form>
+
+                    <h6>Restaurantes Elegibles Ordenados (M1 + M2 + M3):</h6>
+                    <table class="table table-sm table-bordered">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Restaurante</th>
+                                <th>Tiempo Est.</th>
+                                <th>Carga</th>
+                                <th>Cupo</th>
+                                <th>Puntaje</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var op in Model.OpcionesCalculadas)
+                            {
+                                <tr>
+                                    <td>@op.Restaurante.Nombre</td>
+                                    <td>@op.TiempoEstimado.ToString("F1") min</td>
+                                    <td>@((op.Carga * 100).ToString("F0"))%</td>
+                                    <td>@op.Restaurante.PedidosActivos / @op.Restaurante.CapacidadMaxima</td>
+                                    <td><b>@op.Puntaje.ToString("F3")</b></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+
+                    <form method="post" asp-page-handler="Confirmar" class="row g-2 align-items-end mt-2">
+                        <input type="hidden" asp-for="ProductoSeleccionado" />
+                        <div class="col-md-8">
+                            <label class="form-label">Preferencia del cliente (M4 Capacidad):</label>
+                            <select asp-for="RestauranteElegidoId" class="form-select">
+                                <option value="">Automático (Mejor puntaje con cupo)</option>
+                                @foreach (var op in Model.OpcionesCalculadas)
+                                {
+                                    <option value="@op.Restaurante.Id">@op.Restaurante.Nombre (@op.TiempoEstimado.ToString("F1") min)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <button type="submit" class="btn btn-success w-100">Confirmar Pedido</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">Historial de Asignaciones</div>
+                <div class="card-body p-0">
+                    <table class="table table-striped mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Estado</th>
+                                <th>Restaurante</th>
+                                <th>Tiempo</th>
+                                <th>Detalle</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var h in Model.Interfaz.HistorialPedidos)
+                            {
+                                <tr>
+                                    <td>@h.PedidoId</td>
+                                    <td><span class="badge @(h.Estado == AsignacionPedidos.EstadoPedido.Asignado ? "bg-success" : "bg-warning text-dark")">@h.Estado</span></td>
+                                    <td>@h.RestauranteNombre</td>
+                                    <td>@h.TiempoEstimado.ToString("F1") min</td>
+                                    <td>@h.Motivo</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-5">
+            <div class="card mb-4">
+                <div class="card-header bg-dark text-white">Módulo 5: Configuración de Pesos (REQ-06)</div>
+                <div class="card-body">
+                    <form method="post" asp-page-handler="ActualizarPesos">
+                        <div class="mb-2">
+                            <label class="form-label">Peso Tiempo (w1):</label>
+                            <input asp-for="PesoTiempo" type="number" step="0.1" min="0" max="1" class="form-control" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Peso Carga (w2):</label>
+                            <input asp-for="PesoCarga" type="number" step="0.1" min="0" max="1" class="form-control" />
+                        </div>
+                        <button type="submit" class="btn btn-dark w-100">Guardar Parámetros</button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">Estado Actual de Restaurantes</div>
+                <div class="card-body p-0">
+                    <table class="table mb-0">
+                        <thead>
+                            <tr>
+                                <th>Restaurante</th>
+                                <th>Activos / Max</th>
+                                <th>Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in Model.Interfaz.Restaurantes)
+                            {
+                                <tr>
+                                    <td>@r.Nombre</td>
+                                    <td>@r.PedidosActivos / @r.CapacidadMaxima</td>
+                                    <td>
+                                        <form method="post" asp-page-handler="Liberar">
+                                            <input type="hidden" name="restauranteId" value="@r.Id" />
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary" @(r.PedidosActivos == 0 ? "disabled" : "")>-1 Pedido</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
