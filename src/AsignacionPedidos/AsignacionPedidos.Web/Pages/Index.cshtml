@@ -1,0 +1,175 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Vista Cliente";
+    var elegibles = Model.EvaluacionCompleta.Where(e => e.EsElegible).ToList();
+    var asignados = Model.Interfaz.HistorialPedidos.Where(h => h.Estado == AsignacionPedidos.EstadoPedido.Asignado).ToList();
+    var tiempoPromedio = asignados.Any() ? asignados.Average(a => a.TiempoEstimado) : 0;
+}
+
+<div class="mb-4">
+    <h2 class="fw-bold mb-1">Portal de Pedidos — Vista Cliente</h2>
+    <p class="text-muted mb-0">Compara tiempos reales de entrega según la ocupación de cada cocina y deja que la heurística elija la mejor opción.</p>
+</div>
+
+@if (Model.UltimoResultado != null)
+{
+    var esAsignado = Model.UltimoResultado.Estado == AsignacionPedidos.EstadoPedido.Asignado;
+    <div class="alert @(esAsignado ? "alert-success" : "alert-warning") border-0 shadow-sm mb-4">
+        <div class="d-flex justify-content-between align-items-center">
+            <div>
+                <strong>Pedido #@Model.UltimoResultado.PedidoId — @(esAsignado ? "Confirmado y Asignado" : "En Lista de Espera"):</strong>
+                <span class="ms-1">Local: <b>@Model.UltimoResultado.RestauranteNombre</b></span> |
+                <span>Tiempo estimado: <b>@Model.UltimoResultado.TiempoEstimado.ToString("F1") min</b></span>
+                <div class="small mt-1 opacity-75">Detalle: @Model.UltimoResultado.Motivo</div>
+            </div>
+            <span class="badge @(esAsignado ? "bg-success" : "bg-warning text-dark") fs-6">@Model.UltimoResultado.Estado</span>
+        </div>
+    </div>
+}
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <div class="card card-clean bg-white p-4">
+            <h5 class="fw-bold mb-3 pb-2 border-bottom">1. Configurar Nuevo Pedido</h5>
+
+            <form method="post" asp-page-handler="Consultar" class="row g-3 align-items-end mb-4">
+                <div class="col-md-8">
+                    <label class="form-label fw-semibold">¿Qué deseas pedir hoy?</label>
+                    <select asp-for="ProductoSeleccionado" class="form-select form-select-lg">
+                        @foreach (var prod in Model.Interfaz.ObtenerCatalogoProductos())
+                        {
+                            <option value="@prod">@prod</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <button type="submit" class="btn btn-orange btn-lg w-100">Evaluar Opciones</button>
+                </div>
+            </form>
+
+            <h6 class="fw-bold mb-3">Restaurantes Evaluados (M1 Elegibilidad + M2 Tiempo + M3 Puntaje)</h6>
+            <div class="table-responsive mb-4">
+                <table class="table align-middle">
+                    <thead class="table-light small text-uppercase text-muted">
+                        <tr>
+                            <th>Posición</th>
+                            <th>Restaurante</th>
+                            <th>Tiempo Estimado</th>
+                            <th>Carga de Cocina</th>
+                            <th>Puntaje</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in Model.EvaluacionCompleta)
+                        {
+                            if (item.EsElegible)
+                            {
+                                var esPrimero = item.Ranking == 1;
+                                var pctCarga = (int)Math.Round(item.Carga * 100);
+                                var estadoCarga = pctCarga >= 90 ? "saturado" : (pctCarga >= 60 ? "ocupado" : "fluido");
+
+                                <tr class="@(esPrimero ? "table-success" : "")">
+                                    <td class="fw-bold">@item.Ranking°</td>
+                                    <td class="fw-semibold @(esPrimero ? "text-success" : "")">@item.Restaurante.Nombre</td>
+                                    <td class="fw-bold">@item.TiempoEstimado.ToString("F1") min</td>
+                                    <td>@item.Restaurante.PedidosActivos / @item.Restaurante.CapacidadMaxima (@pctCarga% @estadoCarga)</td>
+                                    <td><code>@item.Puntaje.ToString("F3")</code></td>
+                                    <td>
+                                        @if (esPrimero)
+                                        {
+                                            <span class="badge bg-success">&#9733; Mejor Opción</span>
+                                        }
+                                        else if (!item.Restaurante.TieneCapacidad)
+                                        {
+                                            <span class="badge bg-warning text-dark">Sin cupo inmediato</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-light text-dark border">Disponible</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                            else
+                            {
+                                <tr class="text-muted opacity-75">
+                                    <td>—</td>
+                                    <td>@item.Restaurante.Nombre</td>
+                                    <td>—</td>
+                                    <td>@item.Restaurante.PedidosActivos / @item.Restaurante.CapacidadMaxima</td>
+                                    <td>—</td>
+                                    <td><span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle">@item.MotivoNoElegible</span></td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <form method="post" asp-page-handler="Confirmar" class="pt-3 border-top">
+                <input type="hidden" asp-for="ProductoSeleccionado" />
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Preferencia de Asignación (M4):</label>
+                    <select asp-for="RestauranteElegidoId" class="form-select">
+                        <option value="">Asignación Automática Heurística — Elegir la mejor opción con cupo (Recomendado)</option>
+                        @foreach (var op in elegibles)
+                        {
+                            <option value="@op.Restaurante.Id">Elegir local específico: @op.Restaurante.Nombre (@op.TiempoEstimado.ToString("F1") min est.)</option>
+                        }
+                    </select>
+                    <div class="form-text">Si eliges un local específico que ya alcanzó su capacidad máxima, el pedido entrará en cola de espera.</div>
+                </div>
+                <button type="submit" class="btn btn-orange btn-lg w-100">Confirmar y Enviar Pedido</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card card-clean bg-white p-4">
+            <h5 class="fw-bold mb-3 pb-2 border-bottom">Historial de Pedidos</h5>
+
+            @if (!Model.Interfaz.HistorialPedidos.Any())
+            {
+                <div class="text-center text-muted py-4">
+                    <p class="mb-1">Aún no se han realizado pedidos.</p>
+                    <small>Selecciona un producto a la izquierda para probar la asignación.</small>
+                </div>
+            }
+            else
+            {
+                <div class="list-group list-group-flush mb-3">
+                    @foreach (var h in Model.Interfaz.HistorialPedidos.Take(6))
+                    {
+                        var ok = h.Estado == AsignacionPedidos.EstadoPedido.Asignado;
+                        <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="fw-bold">Pedido #@h.PedidoId <span class="fw-normal text-muted">— @h.RestauranteNombre</span></div>
+                                <small class="text-muted">Tiempo est.: @h.TiempoEstimado.ToString("F1") min</small>
+                            </div>
+                            <span class="badge @(ok ? "bg-success-subtle text-success border border-success-subtle" : "bg-warning-subtle text-warning-emphasis border border-warning-subtle")">
+                                @h.Estado
+                            </span>
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="row g-2 pt-2 border-top">
+                <div class="col-6">
+                    <div class="p-3 rounded bg-light">
+                        <small class="text-muted d-block">Tiempo Promedio</small>
+                        <span class="fs-5 fw-bold">@tiempoPromedio.ToString("F1") min</span>
+                    </div>
+                </div>
+                <div class="col-6">
+                    <div class="p-3 rounded bg-light">
+                        <small class="text-muted d-block">Pedidos Activos</small>
+                        <span class="fs-5 fw-bold">@Model.Interfaz.Restaurantes.Sum(r => r.PedidosActivos)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

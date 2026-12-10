@@ -1,0 +1,83 @@
+﻿@inject AsignacionPedidos.Web.Services.ModuloConfiguracion ConfigService
+@{
+    var rutaActual = ViewContext.RouteData.Values["page"]?.ToString() ?? "/Index";
+    var w1Pct = (ConfigService.ConfiguracionActual.PesoTiempo * 100).ToString("F0");
+    var w2Pct = (ConfigService.ConfiguracionActual.PesoCarga * 100).ToString("F0");
+}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - AsignaPedidos</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <style>
+        body { background-color: #F8FAFC; color: #1E293B; }
+        .navbar-custom { background-color: #0F172A; }
+        .brand-accent { color: #F97316; font-weight: 700; letter-spacing: -0.3px; }
+        .nav-role-link { color: #CBD5E1 !important; font-weight: 500; padding: 0.5rem 1rem !important; border-bottom: 3px solid transparent; transition: all 0.2s; }
+        .nav-role-link:hover { color: #FFFFFF !important; }
+        .nav-role-link.active { color: #F97316 !important; border-bottom: 3px solid #F97316; font-weight: 600; }
+        .policy-pill { background-color: rgba(16, 185, 129, 0.15); color: #34D399; border: 1px solid rgba(52, 211, 153, 0.35); font-size: 0.85rem; }
+        .btn-orange { background-color: #EA580C; border-color: #EA580C; color: #fff; font-weight: 600; }
+        .btn-orange:hover { background-color: #C2410C; border-color: #C2410C; color: #fff; }
+        .card-clean { border: 1px solid #E2E8F0; border-radius: 0.75rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+    <header>
+        <nav class="navbar navbar-expand-lg navbar-dark navbar-custom py-2 shadow-sm">
+            <div class="container">
+                <a class="navbar-brand d-flex align-items-center gap-2" asp-page="/Index">
+                    <span class="brand-accent fs-4">&#9889; AsignaPedidos</span>
+                </a>
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+                <div class="collapse navbar-collapse" id="mainNav">
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 ms-lg-4 gap-1">
+                        <li class="nav-item">
+                            <a class="nav-link nav-role-link @(rutaActual == "/Index" ? "active" : "")" asp-page="/Index">
+                                Cliente (Hacer Pedido)
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link nav-role-link @(rutaActual == "/Restaurante" ? "active" : "")" asp-page="/Restaurante">
+                                Restaurante (Cocinas)
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link nav-role-link @(rutaActual == "/Admin" ? "active" : "")" asp-page="/Admin">
+                                Administración (M5)
+                            </a>
+                        </li>
+                    </ul>
+                    <div class="d-flex align-items-center">
+                        <span class="badge rounded-pill policy-pill px-3 py-2">
+                            Modo Activo: @w1Pct% Tiempo / @w2Pct% Carga
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <div class="container py-4">
+        <main role="main">
+            @RenderBody()
+        </main>
+    </div>
+
+    <footer class="border-top footer text-muted py-3 mt-5 bg-white">
+        <div class="container d-flex justify-content-between small">
+            <span>&copy; 2026 - Sistema de Asignación Dinámica de Pedidos</span>
+            <span>Motor Heurístico Multiobjetivo (M1–M6)</span>
+        </div>
+    </footer>
+
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

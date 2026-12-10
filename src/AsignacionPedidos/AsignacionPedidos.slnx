@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="AsignacionPedidos.Web/AsignacionPedidos.Web.csproj" />
   <Project Path="AsignacionPedidos/AsignacionPedidos.csproj" />
   <Project Path="AsignacionPedidos.Demo/AsignacionPedidos.Demo.csproj" />
   <Project Path="AsignacionPedidos.Tests/AsignacionPedidos.Tests.csproj" />

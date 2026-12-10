@@ -1,0 +1,133 @@
+@page
+@model AdminModel
+@{
+    ViewData["Title"] = "Administración Global (M5)";
+    var pctT = Model.PorcentajeTiempo;
+    var pctC = 100 - pctT;
+}
+
+<div class="mb-4">
+    <h2 class="fw-bold mb-1">Administración de la Heurística Global (Módulo 5)</h2>
+    <p class="text-muted mb-0">Configuración dinámica de pesos operativos para equilibrar rapidez de entrega y descongestión de cocinas (REQ-06).</p>
+</div>
+
+@if (!string.IsNullOrEmpty(Model.MensajePolitica))
+{
+    <div class="alert alert-primary border-0 shadow-sm alert-dismissible fade show">
+        @Model.MensajePolitica
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+<div class="card card-clean bg-white p-4 mb-4">
+    <h5 class="fw-bold mb-3 pb-2 border-bottom">Política Global de Asignación Heurística</h5>
+
+    <label class="form-label fw-semibold mb-3">1. Modos Operativos Predefinidos (Selección Rápida)</label>
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <form method="post" asp-page-handler="AplicarPolitica" class="h-100">
+                <input type="hidden" name="porcentajeTiempo" value="60" />
+                <button type="submit" class="btn text-start w-100 h-100 p-3 border @(pctT == 60 ? "border-primary bg-primary bg-opacity-10" : "bg-light")">
+                    <div class="fw-bold text-dark mb-1">Modo Normal (60 / 40)</div>
+                    <small class="text-muted d-block mb-2">Balance equilibrado entre velocidad y carga. Ideal para operación diaria estándar.</small>
+                    <code class="small">w1 = 0.60 | w2 = 0.40</code>
+                </button>
+            </form>
+        </div>
+
+        <div class="col-md-4">
+            <form method="post" asp-page-handler="AplicarPolitica" class="h-100">
+                <input type="hidden" name="porcentajeTiempo" value="20" />
+                <button type="submit" class="btn text-start w-100 h-100 p-3 border @(pctT == 20 ? "border-warning bg-warning bg-opacity-10" : "bg-light")">
+                    <div class="fw-bold text-dark mb-1">Modo Hora Pico (20 / 80)</div>
+                    <small class="text-muted d-block mb-2">Prioriza proteger cocinas saturadas y repartir demanda en horas críticas.</small>
+                    <code class="small">w1 = 0.20 | w2 = 0.80</code>
+                </button>
+            </form>
+        </div>
+
+        <div class="col-md-4">
+            <form method="post" asp-page-handler="AplicarPolitica" class="h-100">
+                <input type="hidden" name="porcentajeTiempo" value="85" />
+                <button type="submit" class="btn text-start w-100 h-100 p-3 border @(pctT == 85 ? "border-success bg-success bg-opacity-10" : "bg-light")">
+                    <div class="fw-bold text-dark mb-1">Modo Express (85 / 15)</div>
+                    <small class="text-muted d-block mb-2">Prioriza entregas ultrarrápidas cuando hay baja demanda en la red.</small>
+                    <code class="small">w1 = 0.85 | w2 = 0.15</code>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <hr />
+
+    <form method="post" asp-page-handler="AplicarPolitica">
+        <label class="form-label fw-semibold mb-3">2. Ajuste Fino de Parámetros (Balance Multiobjetivo)</label>
+        <div class="p-4 rounded bg-light border mb-3">
+            <div class="text-center mb-3">
+                <span class="fs-4 fw-bold text-primary">w1 = <span id="valW1">@((pctT / 100.0).ToString("F2"))</span></span>
+                <span class="mx-3 text-muted">|</span>
+                <span class="fs-4 fw-bold text-success">w2 = <span id="valW2">@((pctC / 100.0).ToString("F2"))</span></span>
+                <div class="small text-muted mt-1">
+                    Ratio: <span id="lblPctT">@pctT</span>% tiempo vs <span id="lblPctC">@pctC</span>% carga operativa (la suma siempre equivale a 1.00)
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between small fw-bold mb-1">
+                <span class="text-primary">Prioridad Rapidez (w1): <span id="lblLeft">@pctT</span>%</span>
+                <span class="text-success">Prioridad Descongestión (w2): <span id="lblRight">@pctC</span>%</span>
+            </div>
+
+            <input type="range" class="form-range" min="0" max="100" step="5"
+                   name="porcentajeTiempo" value="@pctT"
+                   oninput="actualizarSlider(this.value)" />
+        </div>
+
+        <div class="text-center">
+            <button type="submit" class="btn btn-primary btn-lg px-5 fw-semibold">Aplicar Política Global</button>
+        </div>
+    </form>
+</div>
+
+<div class="card card-clean bg-white p-4">
+    <h6 class="fw-bold mb-3">Resumen de Estado en Red de Restaurantes</h6>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Restaurante</th>
+                    <th>Estado</th>
+                    <th>Capacidad</th>
+                    <th>Ocupación Actual</th>
+                    <th>Política Aplicada</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Model.Interfaz.Restaurantes)
+                {
+                    <tr>
+                        <td class="fw-semibold">@r.Nombre</td>
+                        <td>@(r.Disponible ? "Abierto" : "Cerrado")</td>
+                        <td>@r.PedidosActivos / @r.CapacidadMaxima</td>
+                        <td>@((r.Carga * 100).ToString("F0"))%</td>
+                        <td><code>w1=@Model.Config.ConfiguracionActual.PesoTiempo.ToString("F2"), w2=@Model.Config.ConfiguracionActual.PesoCarga.ToString("F2")</code></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        function actualizarSlider(val) {
+            const t = parseInt(val);
+            const c = 100 - t;
+            document.getElementById('lblLeft').innerText = t;
+            document.getElementById('lblRight').innerText = c;
+            document.getElementById('lblPctT').innerText = t;
+            document.getElementById('lblPctC').innerText = c;
+            document.getElementById('valW1').innerText = (t / 100).toFixed(2);
+            document.getElementById('valW2').innerText = (c / 100).toFixed(2);
+        }
+    </script>
+}
