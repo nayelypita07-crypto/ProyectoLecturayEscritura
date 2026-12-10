@@ -269,8 +269,10 @@ public class ModuloCapacidad
                 _horasIngreso.Remove(pedido.Id);
                 // Si Decidir lanza, _pedidosRegistrados ya no tiene el Id y el pedido salió
                 // de la cola: el estado no queda a medias y los resultados acumulados son válidos.
-                resultados.Add(Decidir(pedido, opciones, restaurantesList,
-                    Utilidades.TicksANs(sw.ElapsedTicks), esperaMin));
+                var r = Decidir(pedido, opciones, restaurantesList, 0, esperaMin);
+                sw.Stop();
+                r.TiempoEjecucionNs = Utilidades.TicksANs(sw.ElapsedTicks);
+                resultados.Add(r);
             }
             else
             {

@@ -726,7 +726,8 @@ public class PruebasMetodo
     }
 
     [Fact]
-    public void Resultado_TiempoEjecucionNs_EsMayorOIgualQueZero()    {
+    public void Resultado_TiempoEjecucionNs_EsMayorOIgualQueZero()
+    {
         var r1 = Crear(1, 3);
         var heuristica = new AsignadorHeuristico().Asignar(Hamburguesa(id: 1), new[] { r1 });
         var r2 = Crear(1, 3);
@@ -738,7 +739,7 @@ public class PruebasMetodo
             $"FCFS: TiempoEjecucionNs={fcfs.TiempoEjecucionNs}");
     }
 
-    // ── Pruebas del punto 5 ───────────────────────────────────────────────────
+    // ── Nuevas pruebas: métricas avanzadas ───────────────────────────────────
 
     [Fact]
     public void SinPreferencia_EnCola_SaleConSinOpciones_CuandoNoHayElegibles_Heuristica()
@@ -781,28 +782,37 @@ public class PruebasMetodo
     [Fact]
     public void TrasSinOpciones_MismoPedidoIdPuedeReintentar_Y_EsperaDesdeNuevoIngreso()
     {
-        // SinOpciones no registra el Id → permite reintentar con el mismo Id.
-        // La espera se mide desde el nuevo ingreso, no desde el intento anterior.
+        // t=0: intento 1 → SinOpciones (R1 no ofrece Hamburguesa).
+        // t=5: intento 2 → R1 ahora ofrece Hamburguesa pero está lleno → EnEspera, entra a cola.
+        // t=8: LiberarYReasignar → TiempoEsperaEnColaMin debe ser 3 (desde t=5, no desde t=0).
         var reloj = new RelojFijo { AhoraEnMinutos = 0 };
-        var r1 = new Restaurante { Id = 1, Nombre = "R1", CapacidadMaxima = 3 };
+        var r1 = new Restaurante { Id = 1, Nombre = "R1", CapacidadMaxima = 1, PedidosActivos = 1 };
         r1.AgregarProducto("Pizza", 10); // no ofrece Hamburguesa
 
         var asignador = new AsignadorHeuristico(reloj: reloj);
         var pedido = new Pedido { Id = 1, Producto = "Hamburguesa" };
 
-        // Primer intento → SinOpciones (R1 no ofrece Hamburguesa)
+        // Intento 1 en t=0 → SinOpciones
         var sinOpciones = asignador.Asignar(pedido, new[] { r1 });
         Assert.Equal(EstadoPedido.SinOpciones, sinOpciones.Estado);
 
-        // Ahora R1 agrega Hamburguesa y el reloj avanza 5 min
+        // R1 agrega Hamburguesa; sigue lleno (1 de 1). Avanzamos a t=5.
         r1.AgregarProducto("Hamburguesa", 8);
         reloj.AhoraEnMinutos = 5.0;
 
-        // Segundo intento con el mismo Id → debe funcionar sin excepción
-        var asignado = asignador.Asignar(pedido, new[] { r1 });
-        Assert.Equal(EstadoPedido.Asignado, asignado.Estado);
-        // La espera debe ser 0 porque el pedido se asignó directamente en este intento
-        Assert.Equal(0.0, asignado.TiempoEsperaEnColaMin, precision: 3);
+        // Intento 2 en t=5 → EnEspera (hay producto pero no hay cupo)
+        var enEspera = asignador.Asignar(pedido, new[] { r1 });
+        Assert.Equal(EstadoPedido.EnEspera, enEspera.Estado);
+        Assert.Single(asignador.ModuloCapacidad.ColaEspera);
+
+        // Avanzamos a t=8 y liberamos el slot
+        reloj.AhoraEnMinutos = 8.0;
+        var reasignados = asignador.LiberarYReasignar(1, new[] { r1 });
+
+        Assert.Single(reasignados);
+        Assert.Equal(EstadoPedido.Asignado, reasignados[0].Estado);
+        // La espera es 8 - 5 = 3 min (desde el segundo intento, no desde t=0)
+        Assert.InRange(reasignados[0].TiempoEsperaEnColaMin, 2.9, 3.1);
     }
 
     [Fact]
@@ -839,6 +849,35 @@ public class PruebasMetodo
         Assert.Equal(EstadoPedido.SinOpciones, resultados[0].Estado);
         Assert.True(resultados[0].TiempoEjecucionNs >= 0,
             $"TiempoEjecucionNs={resultados[0].TiempoEjecucionNs}");
+    }
+
+    [Fact]
+    public void PedidoSinProducto_NoDejaHoraHuerfana_YReintentoMideDesdeNuevoIngreso()
+    {
+        // Un pedido con Producto vacío lanza ArgumentException ANTES de registrar la hora.
+        // El reintento con el mismo Id corregido debe medir la espera desde el nuevo ingreso.
+        var reloj = new RelojFijo { AhoraEnMinutos = 0 };
+        var r1 = Crear(1, 1, activos: 1); // lleno → el pedido válido quedará en cola
+        var restaurantes = new List<Restaurante> { r1 };
+        var asignador = new AsignadorHeuristico(reloj: reloj);
+
+        // Intento con pedido inválido (Producto vacío) en t=0 → debe lanzar sin registrar hora
+        var pedidoInvalido = new Pedido { Id = 1, Producto = "" };
+        Assert.Throws<ArgumentException>(() => asignador.Asignar(pedidoInvalido, restaurantes));
+
+        // El mismo Id ahora con producto válido en t=10 → debe encolarse (R1 lleno)
+        reloj.AhoraEnMinutos = 10.0;
+        var pedidoValido = new Pedido { Id = 1, Producto = "Hamburguesa" };
+        var enEspera = asignador.Asignar(pedidoValido, restaurantes);
+        Assert.Equal(EstadoPedido.EnEspera, enEspera.Estado);
+
+        // Liberar en t=15 → espera = 15 - 10 = 5, no 15 - 0 = 15
+        reloj.AhoraEnMinutos = 15.0;
+        var reasignados = asignador.LiberarYReasignar(1, restaurantes);
+
+        Assert.Single(reasignados);
+        Assert.Equal(EstadoPedido.Asignado, reasignados[0].Estado);
+        Assert.InRange(reasignados[0].TiempoEsperaEnColaMin, 4.9, 5.1);
     }
 
     // ── Pedido duplicado ──────────────────────────────────────────────────────

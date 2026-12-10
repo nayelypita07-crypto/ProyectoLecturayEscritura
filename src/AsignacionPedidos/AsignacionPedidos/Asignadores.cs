@@ -27,6 +27,9 @@ public class AsignadorHeuristico
 
     public Resultado Asignar(Pedido pedido, IEnumerable<Restaurante> restaurantes)
     {
+        // Valida el pedido ANTES de registrar la hora: si lanza, no queda hora huérfana.
+        _ = pedido.ProductosEfectivos; // lanza ArgumentException si no hay producto(s)
+
         // Registra la hora de ingreso internamente (no modifica el objeto Pedido)
         _m4.RegistrarIngreso(pedido.Id, _reloj.AhoraEnMinutos);
 
@@ -73,6 +76,9 @@ public class AsignadorFcfs
         if (_pedidosRegistrados.Contains(pedido.Id))
             throw new InvalidOperationException(
                 $"El pedido con Id={pedido.Id} ya fue procesado o está en cola.");
+
+        // Valida el pedido ANTES de registrar la hora: si lanza, no queda hora huérfana.
+        _ = pedido.ProductosEfectivos; // lanza ArgumentException si no hay producto(s)
 
         // Registra la hora de ingreso internamente (no modifica el objeto Pedido)
         _horasIngreso.TryAdd(pedido.Id, _reloj.AhoraEnMinutos);
