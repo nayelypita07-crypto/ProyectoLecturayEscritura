@@ -47,10 +47,12 @@ public class ModuloEvaluador
         _estimador = estimador;
     }
 
-    public List<Opcion> Evaluar(Pedido pedido, List<Restaurante> elegibles)
+    /// <summary>
+    /// Valida que los pesos estén configurados correctamente.
+    /// Se llama desde LiberarYReasignar antes de modificar el estado del sistema.
+    /// </summary>
+    public void ValidarPesos()
     {
-        if (elegibles.Count == 0) return new List<Opcion>();
-
         double suma = _config.SumaPesos;
         if (_config.PesoTiempo == 0 && _config.PesoCarga == 0)
             throw new InvalidOperationException(
@@ -59,6 +61,13 @@ public class ModuloEvaluador
             throw new InvalidOperationException(
                 $"La suma de PesoTiempo ({_config.PesoTiempo}) + PesoCarga ({_config.PesoCarga}) " +
                 $"debe ser 1.0 (suma actual: {suma:F10}).");
+    }
+
+    public List<Opcion> Evaluar(Pedido pedido, List<Restaurante> elegibles)
+    {
+        if (elegibles.Count == 0) return new List<Opcion>();
+
+        ValidarPesos();
 
         var productos = pedido.ProductosEfectivos;
         var opciones  = elegibles.Select(r => new Opcion
@@ -83,8 +92,9 @@ public class ModuloEvaluador
 //     la cola de espera con orden FIFO (REQ-03).
 public class ModuloCapacidad
 {
-    private readonly LinkedList<Pedido> _colaEspera = new();
-    private readonly HashSet<int>       _pedidosRegistrados = new();
+    private readonly LinkedList<Pedido>      _colaEspera = new();
+    private readonly HashSet<int>            _pedidosRegistrados = new();
+    private readonly Dictionary<int, double> _horasIngreso = new();
 
     public IReadOnlyCollection<Pedido> ColaEspera => _colaEspera;
 
@@ -99,7 +109,9 @@ public class ModuloCapacidad
         if (opciones.Count == 0)
         {
             string motivo = ResolverMotivoSinOpciones(pedido, todosLosRestaurantes);
-            _pedidosRegistrados.Add(pedido.Id);
+            // SinOpciones no queda en _pedidosRegistrados: permite reintentar con el mismo Id.
+            // Limpia la hora de ingreso para que un reintento use la hora nueva.
+            _horasIngreso.Remove(pedido.Id);
             return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
                 tiempoEjecucionNs, tiempoEsperaEnColaMin);
         }
@@ -116,7 +128,8 @@ public class ModuloCapacidad
                 string motivo = ResolverMotivoRestauranteNoEnElegibles(
                     pedido.RestauranteElegidoId.Value, todosLosRestaurantes,
                     pedido.ProductosEfectivos);
-                _pedidosRegistrados.Add(pedido.Id);
+                // SinOpciones: no registra ni deja hora de ingreso huérfana.
+                _horasIngreso.Remove(pedido.Id);
                 return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
                     tiempoEjecucionNs, tiempoEsperaEnColaMin);
             }
@@ -153,19 +166,50 @@ public class ModuloCapacidad
             tiempoEjecucionNs, tiempoEsperaEnColaMin);
     }
 
+    /// <summary>
+    /// Registra la hora de ingreso de un pedido. No modifica el objeto Pedido.
+    /// Si el Id ya tiene hora registrada, no la sobreescribe.
+    /// </summary>
+    public void RegistrarIngreso(int pedidoId, double ahoraEnMinutos)
+    {
+        _horasIngreso.TryAdd(pedidoId, ahoraEnMinutos);
+    }
+
+    /// <summary>
+    /// Devuelve la hora de ingreso registrada para el pedido.
+    /// Lanza <see cref="InvalidOperationException"/> si el Id no fue registrado
+    /// (indica un error de programación: se llama antes de RegistrarIngreso).
+    /// </summary>
+    public double ObtenerHoraIngreso(int pedidoId)
+    {
+        if (!_horasIngreso.TryGetValue(pedidoId, out var h))
+            throw new InvalidOperationException(
+                $"No se encontró hora de ingreso para el pedido Id={pedidoId}. " +
+                "Asegúrate de llamar a RegistrarIngreso antes de procesar el pedido.");
+        return h;
+    }
+
+    /// <summary>
+    /// Libera un slot en el restaurante indicado y procesa todos los pedidos de la
+    /// cola que puedan asignarse ahora, respetando el orden FIFO.
+    /// Los pedidos cuyo restaurante elegido desapareció (cerrado o sin producto) salen
+    /// con SinOpciones. Los pedidos sin preferencia que ya no tienen ningún elegible
+    /// también salen con SinOpciones en lugar de esperar para siempre.
+    /// </summary>
     public List<Resultado> LiberarYReasignar(int restauranteId,
         IEnumerable<Restaurante> restaurantes,
         ModuloElegibilidad m1, ModuloEvaluador m3,
-        IReloj? reloj = null)
+        IReloj reloj)
     {
-        reloj ??= RelojReal.Instancia;
-
         var restaurantesList = restaurantes.ToList();
         var restaurante = restaurantesList.FirstOrDefault(r => r.Id == restauranteId);
 
         if (restaurante == null)
             throw new ArgumentException(
                 $"No existe ningún restaurante con Id={restauranteId}.", nameof(restauranteId));
+
+        // Valida pesos ANTES de modificar el estado del sistema
+        m3.ValidarPesos();
 
         if (restaurante.PedidosActivos > 0)
             restaurante.PedidosActivos--;
@@ -181,26 +225,31 @@ public class ModuloCapacidad
 
             var sw = Stopwatch.StartNew();
             var elegibles = m1.ObtenerElegibles(pedido, restaurantesList);
-            sw.Stop();
-            long nsElegibilidad = (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency);
 
-            double esperaMin = reloj.AhoraEnMinutos - pedido.HoraIngresoMin;
+            double horaIngreso = ObtenerHoraIngreso(pedido.Id);
+            double esperaMin   = reloj.AhoraEnMinutos - horaIngreso;
 
-            // BUG-FIX #1: detecta que el restaurante elegido ya no está en los elegibles,
-            // aunque otros restaurantes sigan disponibles.
             bool elegidoDesaparecio = pedido.RestauranteElegidoId.HasValue &&
                 !elegibles.Any(r => r.Id == pedido.RestauranteElegidoId.Value);
 
-            if (elegidoDesaparecio)
+            bool sinElegiblesYSinPreferencia = !pedido.RestauranteElegidoId.HasValue
+                && elegibles.Count == 0;
+
+            if (elegidoDesaparecio || sinElegiblesYSinPreferencia)
             {
+                sw.Stop();
                 _colaEspera.Remove(nodo);
                 _pedidosRegistrados.Remove(pedido.Id);
-                string motivo = ResolverMotivoRestauranteNoEnElegibles(
-                    pedido.RestauranteElegidoId!.Value, restaurantesList,
-                    pedido.ProductosEfectivos);
-                _pedidosRegistrados.Add(pedido.Id);
+                _horasIngreso.Remove(pedido.Id);
+
+                string motivo = elegidoDesaparecio
+                    ? ResolverMotivoRestauranteNoEnElegibles(
+                        pedido.RestauranteElegidoId!.Value, restaurantesList,
+                        pedido.ProductosEfectivos)
+                    : ResolverMotivoSinOpciones(pedido, restaurantesList);
+
                 resultados.Add(Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
-                    nsElegibilidad, esperaMin));
+                    Utilidades.TicksANs(sw.ElapsedTicks), esperaMin));
                 nodo = siguiente;
                 continue;
             }
@@ -215,22 +264,17 @@ public class ModuloCapacidad
 
             if (puedeAsignarse)
             {
-                // BUG-FIX #5: saca de la cola SOLO si Decidir tiene éxito.
-                // Si lanza excepción, el pedido permanece en cola.
                 _colaEspera.Remove(nodo);
                 _pedidosRegistrados.Remove(pedido.Id);
-                try
-                {
-                    resultados.Add(Decidir(pedido, opciones, restaurantesList,
-                        nsElegibilidad, esperaMin));
-                }
-                catch
-                {
-                    // Reincorpora el pedido al principio de la cola (mantiene el orden relativo)
-                    _colaEspera.AddFirst(pedido);
-                    _pedidosRegistrados.Add(pedido.Id);
-                    throw;
-                }
+                _horasIngreso.Remove(pedido.Id);
+                // Si Decidir lanza, _pedidosRegistrados ya no tiene el Id y el pedido salió
+                // de la cola: el estado no queda a medias y los resultados acumulados son válidos.
+                resultados.Add(Decidir(pedido, opciones, restaurantesList,
+                    Utilidades.TicksANs(sw.ElapsedTicks), esperaMin));
+            }
+            else
+            {
+                sw.Stop();
             }
 
             nodo = siguiente;
@@ -258,7 +302,7 @@ public class ModuloCapacidad
         if (algunoCerrado && algunoSinProducto)
             return "No hay restaurantes elegibles: algunos están cerrados y otros no ofrecen el/los producto(s)";
         if (algunoCerrado)
-            return "No hay restaurantes elegibles: todos los disponibles están cerrados";
+            return "No hay restaurantes elegibles: todos los restaurantes están cerrados";
         return "No hay restaurantes elegibles: ninguno ofrece el/los producto(s) del pedido";
     }
 

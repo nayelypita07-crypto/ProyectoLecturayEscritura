@@ -27,20 +27,19 @@ public class AsignadorHeuristico
 
     public Resultado Asignar(Pedido pedido, IEnumerable<Restaurante> restaurantes)
     {
-        // Registra hora de ingreso si no fue establecida aún
-        if (pedido.HoraIngresoMin == 0)
-            pedido.HoraIngresoMin = _reloj.AhoraEnMinutos;
+        // Registra la hora de ingreso internamente (no modifica el objeto Pedido)
+        _m4.RegistrarIngreso(pedido.Id, _reloj.AhoraEnMinutos);
 
         var restaurantesList = restaurantes.ToList();
 
-        // Cronómetro cubre el método completo (M1 + M3 + M4)
+        // Cronómetro cubre el método completo: M1 + M3 + M4
         var sw = Stopwatch.StartNew();
         var elegibles = _m1.ObtenerElegibles(pedido, restaurantesList);
         var opciones  = _m3.Evaluar(pedido, elegibles);
         var resultado = _m4.Decidir(pedido, opciones, restaurantesList);
         sw.Stop();
 
-        resultado.TiempoEjecucionNs = (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency);
+        resultado.TiempoEjecucionNs = Utilidades.TicksANs(sw.ElapsedTicks);
         return resultado;
     }
 
@@ -52,13 +51,15 @@ public class AsignadorHeuristico
 }
 
 // FCFS: orden de llegada, primer restaurante con cupo, sin evaluar carga.
+// Tiene su propia cola para que la comparación del Sprint 4 sea justa.
 public class AsignadorFcfs
 {
-    private readonly ModuloElegibilidad _m1        = new();
-    private readonly ModuloEstimador    _estimador = new();
-    private readonly LinkedList<Pedido> _colaEspera = new();
-    private readonly HashSet<int>       _pedidosRegistrados = new();
-    private readonly IReloj             _reloj;
+    private readonly ModuloElegibilidad      _m1        = new();
+    private readonly ModuloEstimador         _estimador = new();
+    private readonly LinkedList<Pedido>      _colaEspera = new();
+    private readonly HashSet<int>            _pedidosRegistrados = new();
+    private readonly Dictionary<int, double> _horasIngreso = new();
+    private readonly IReloj                  _reloj;
 
     public IReadOnlyCollection<Pedido> ColaEspera => _colaEspera;
 
@@ -73,13 +74,18 @@ public class AsignadorFcfs
             throw new InvalidOperationException(
                 $"El pedido con Id={pedido.Id} ya fue procesado o está en cola.");
 
-        // Registra hora de ingreso si no fue establecida aún
-        if (pedido.HoraIngresoMin == 0)
-            pedido.HoraIngresoMin = _reloj.AhoraEnMinutos;
+        // Registra la hora de ingreso internamente (no modifica el objeto Pedido)
+        _horasIngreso.TryAdd(pedido.Id, _reloj.AhoraEnMinutos);
 
-        // Cronómetro cubre el método completo
+        return AsignarInterno(pedido, restaurantes.ToList(), esperaEnColaMin: 0);
+    }
+
+    // Construye el Resultado con la espera real desde el principio, garantizando que
+    // DentroDelSLA se calcula correctamente sin necesidad de sobrescribir después.
+    private Resultado AsignarInterno(Pedido pedido, List<Restaurante> restaurantesList,
+        double esperaEnColaMin)
+    {
         var sw = Stopwatch.StartNew();
-        var restaurantesList = restaurantes.ToList();
 
         var elegibles = _m1.ObtenerElegibles(pedido, restaurantesList)
                            .OrderBy(r => r.Id)
@@ -89,9 +95,10 @@ public class AsignadorFcfs
         {
             sw.Stop();
             string motivo = ResolverMotivoSinElegibles(pedido, restaurantesList);
-            _pedidosRegistrados.Add(pedido.Id);
+            // SinOpciones no queda en _pedidosRegistrados: permite reintentar con el mismo Id.
+            _horasIngreso.Remove(pedido.Id);
             return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
-                (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+                Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
         }
 
         if (pedido.RestauranteElegidoId.HasValue)
@@ -104,9 +111,10 @@ public class AsignadorFcfs
                 string motivo = ResolverMotivoRestauranteNoElegible(
                     pedido.RestauranteElegidoId.Value, restaurantesList,
                     pedido.ProductosEfectivos);
-                _pedidosRegistrados.Add(pedido.Id);
+                // SinOpciones: no registra ni deja hora de ingreso huérfana.
+                _horasIngreso.Remove(pedido.Id);
                 return Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
-                    (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+                    Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
             }
 
             double tiempoElegido = _estimador.EstimarTiempo(preferido, pedido.ProductosEfectivos);
@@ -118,7 +126,7 @@ public class AsignadorFcfs
                 _pedidosRegistrados.Add(pedido.Id);
                 return Resultado.Crear(pedido, EstadoPedido.EnEspera, preferido, tiempoElegido,
                     "El restaurante elegido está lleno: pedido en cola de espera (FCFS)",
-                    (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+                    Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
             }
 
             preferido.PedidosActivos++;
@@ -126,7 +134,7 @@ public class AsignadorFcfs
             _pedidosRegistrados.Add(pedido.Id);
             return Resultado.Crear(pedido, EstadoPedido.Asignado, preferido, tiempoElegido,
                 "Asignado (FCFS, restaurante elegido)",
-                (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+                Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
         }
 
         var elegido = elegibles.FirstOrDefault(r => r.TieneCapacidad);
@@ -139,7 +147,7 @@ public class AsignadorFcfs
             _pedidosRegistrados.Add(pedido.Id);
             return Resultado.Crear(pedido, EstadoPedido.EnEspera, null, tiempoRef,
                 "Ningún restaurante tiene capacidad: pedido en cola de espera (FCFS)",
-                (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+                Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
         }
 
         double tiempo = _estimador.EstimarTiempo(elegido, pedido.ProductosEfectivos);
@@ -147,8 +155,7 @@ public class AsignadorFcfs
         sw.Stop();
         _pedidosRegistrados.Add(pedido.Id);
         return Resultado.Crear(pedido, EstadoPedido.Asignado, elegido, tiempo,
-            "Asignado (FCFS)",
-            (long)(sw.ElapsedTicks * 1_000_000_000.0 / Stopwatch.Frequency));
+            "Asignado (FCFS)", Utilidades.TicksANs(sw.ElapsedTicks), esperaEnColaMin);
     }
 
     public List<Resultado> LiberarYReasignar(int restauranteId, IEnumerable<Restaurante> restaurantes)
@@ -172,27 +179,35 @@ public class AsignadorFcfs
             var pedido    = nodo.Value;
             var siguiente = nodo.Next;
 
+            var sw = Stopwatch.StartNew();
             var elegibles = _m1.ObtenerElegibles(pedido, restaurantesList)
                                .OrderBy(r => r.Id)
                                .ToList();
 
-            // BUG-FIX #1: restaurante elegido desaparecio (cerrado o sin producto),
-            // aunque otros restaurantes sigan disponibles.
+            double horaIngreso = ObtenerHoraIngreso(pedido.Id);
+            double esperaMin   = _reloj.AhoraEnMinutos - horaIngreso;
+
             bool elegidoDesaparecio = pedido.RestauranteElegidoId.HasValue &&
                 !elegibles.Any(r => r.Id == pedido.RestauranteElegidoId.Value);
 
-            if (elegidoDesaparecio)
+            bool sinElegiblesYSinPreferencia = !pedido.RestauranteElegidoId.HasValue
+                && elegibles.Count == 0;
+
+            if (elegidoDesaparecio || sinElegiblesYSinPreferencia)
             {
+                sw.Stop();
                 _colaEspera.Remove(nodo);
                 _pedidosRegistrados.Remove(pedido.Id);
-                string motivo = ResolverMotivoRestauranteNoElegible(
-                    pedido.RestauranteElegidoId!.Value, restaurantesList,
-                    pedido.ProductosEfectivos);
-                _pedidosRegistrados.Add(pedido.Id);
-                // Tiempo de espera en minutos (misma unidad que TiempoEstimado)
-                double esperaMin = _reloj.AhoraEnMinutos - pedido.HoraIngresoMin;
+                _horasIngreso.Remove(pedido.Id);
+
+                string motivo = elegidoDesaparecio
+                    ? ResolverMotivoRestauranteNoElegible(
+                        pedido.RestauranteElegidoId!.Value, restaurantesList,
+                        pedido.ProductosEfectivos)
+                    : ResolverMotivoSinElegibles(pedido, restaurantesList);
+
                 resultados.Add(Resultado.Crear(pedido, EstadoPedido.SinOpciones, null, 0, motivo,
-                    0, esperaMin));
+                    Utilidades.TicksANs(sw.ElapsedTicks), esperaMin));
                 nodo = siguiente;
                 continue;
             }
@@ -205,31 +220,31 @@ public class AsignadorFcfs
 
             if (puedeAsignarse)
             {
-                // BUG-FIX #5: saca de la cola SOLO si Asignar tiene éxito.
                 _colaEspera.Remove(nodo);
                 _pedidosRegistrados.Remove(pedido.Id);
-                try
-                {
-                    // Preserva la hora de ingreso original antes de llamar a Asignar,
-                    // que podría sobreescribirla si el campo fuera 0.
-                    double horaIngresoOriginal = pedido.HoraIngresoMin;
-                    var resultado = Asignar(pedido, restaurantesList);
-                    // Sobrescribe con la espera real (en minutos), misma unidad que TiempoEstimado
-                    resultado.TiempoEsperaEnColaMin = _reloj.AhoraEnMinutos - horaIngresoOriginal;
-                    resultados.Add(resultado);
-                }
-                catch
-                {
-                    _colaEspera.AddFirst(pedido);
-                    _pedidosRegistrados.Add(pedido.Id);
-                    throw;
-                }
+                _horasIngreso.Remove(pedido.Id);
+                // Si AsignarInterno lanza, el pedido ya salió de la cola y los resultados
+                // acumulados hasta aquí se devuelven al caller sin corrupción.
+                resultados.Add(AsignarInterno(pedido, restaurantesList, esperaMin));
+            }
+            else
+            {
+                sw.Stop();
             }
 
             nodo = siguiente;
         }
 
         return resultados;
+    }
+
+    private double ObtenerHoraIngreso(int pedidoId)
+    {
+        if (!_horasIngreso.TryGetValue(pedidoId, out var h))
+            throw new InvalidOperationException(
+                $"No se encontró hora de ingreso para el pedido Id={pedidoId}. " +
+                "Asegúrate de llamar a Asignar antes de procesar el pedido.");
+        return h;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -245,7 +260,7 @@ public class AsignadorFcfs
         if (algunoCerrado && algunoSinProducto)
             return "No hay restaurantes elegibles: algunos están cerrados y otros no ofrecen el/los producto(s)";
         if (algunoCerrado)
-            return "No hay restaurantes elegibles: todos los disponibles están cerrados";
+            return "No hay restaurantes elegibles: todos los restaurantes están cerrados";
         return "No hay restaurantes elegibles: ninguno ofrece el/los producto(s) del pedido";
     }
 
@@ -253,7 +268,7 @@ public class AsignadorFcfs
         int elegidoId, List<Restaurante> todos, IReadOnlyList<string> productos)
     {
         var r = todos.FirstOrDefault(x => x.Id == elegidoId);
-        if (r == null)   return $"El restaurante elegido (Id={elegidoId}) no existe";
+        if (r == null)     return $"El restaurante elegido (Id={elegidoId}) no existe";
         if (!r.Disponible) return $"El restaurante elegido '{r.Nombre}' está cerrado";
         return $"El restaurante elegido '{r.Nombre}' no ofrece el/los producto(s) del pedido";
     }
