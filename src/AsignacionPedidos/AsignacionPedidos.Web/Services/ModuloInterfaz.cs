@@ -2,6 +2,16 @@ using AsignacionPedidos;
 
 namespace AsignacionPedidos.Web.Services;
 
+public record EvaluacionClienteItem(
+    Restaurante Restaurante,
+    bool EsElegible,
+    string MotivoNoElegible,
+    double TiempoEstimado,
+    double Carga,
+    double Puntaje,
+    int Ranking
+);
+
 // M6: Interfaz entre la aplicación web y el método de asignación (REQ-07)
 public class ModuloInterfaz
 {
@@ -57,6 +67,27 @@ public class ModuloInterfaz
         return asignador.Recomendar(pedidoTemporal, Restaurantes);
     }
 
+    public List<EvaluacionClienteItem> ObtenerVistaCompletaCliente(string producto)
+    {
+        var elegiblesOrdenadas = ConsultarOpciones(producto);
+        var resultado = new List<EvaluacionClienteItem>();
+
+        int rank = 1;
+        foreach (var op in elegiblesOrdenadas)
+        {
+            resultado.Add(new EvaluacionClienteItem(
+                op.Restaurante, true, "", op.TiempoEstimado, op.Carga, op.Puntaje, rank++));
+        }
+
+        foreach (var r in Restaurantes.Where(r => !elegiblesOrdenadas.Any(e => e.Restaurante.Id == r.Id)))
+        {
+            string motivo = !r.Disponible ? "Local cerrado temporalmente" : "No ofrece este producto";
+            resultado.Add(new EvaluacionClienteItem(r, false, motivo, 0, r.Carga, 0, 0));
+        }
+
+        return resultado;
+    }
+
     public Resultado ConfirmarPedido(string producto, int? restauranteElegidoId)
     {
         var asignador = new AsignadorHeuristico(_configService.ConfiguracionActual);
@@ -77,5 +108,33 @@ public class ModuloInterfaz
         var rest = Restaurantes.FirstOrDefault(r => r.Id == restauranteId);
         if (rest != null && rest.PedidosActivos > 0)
             rest.PedidosActivos--;
+    }
+
+    public void ActualizarConfiguracionRestaurante(
+        int restauranteId,
+        int capacidadMaxima,
+        bool disponible,
+        Dictionary<string, int>? nuevosTiempos = null)
+    {
+        var rest = Restaurantes.FirstOrDefault(r => r.Id == restauranteId);
+        if (rest == null) return;
+
+        if (capacidadMaxima >= 1)
+        {
+            rest.CapacidadMaxima = capacidadMaxima;
+            if (rest.PedidosActivos > rest.CapacidadMaxima)
+                rest.PedidosActivos = rest.CapacidadMaxima;
+        }
+
+        rest.Disponible = disponible;
+
+        if (nuevosTiempos != null)
+        {
+            foreach (var kv in nuevosTiempos)
+            {
+                if (rest.TiemposPreparacion.ContainsKey(kv.Key) && kv.Value >= 1)
+                    rest.TiemposPreparacion[kv.Key] = kv.Value;
+            }
+        }
     }
 }

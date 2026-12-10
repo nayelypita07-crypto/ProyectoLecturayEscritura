@@ -1,0 +1,95 @@
+@page
+@model RestauranteModel
+@{
+    ViewData["Title"] = "Panel de Restaurantes";
+    var totalActivos = Model.Interfaz.Restaurantes.Sum(r => r.PedidosActivos);
+    var totalCapacidad = Model.Interfaz.Restaurantes.Sum(r => r.CapacidadMaxima);
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div>
+        <h2 class="fw-bold mb-1">Panel de Restaurantes — Gestión de Cocinas</h2>
+        <p class="text-muted mb-0">Control de ocupación en tiempo real, despacho de pedidos y tiempos base de preparación.</p>
+    </div>
+    <span class="badge bg-white text-dark border px-3 py-2 shadow-sm">
+        Red Operativa: <b>@totalActivos / @totalCapacidad</b> cupos ocupados
+    </span>
+</div>
+
+@if (!string.IsNullOrEmpty(Model.MensajeOperativo))
+{
+    <div class="alert alert-success border-0 shadow-sm alert-dismissible fade show">
+        @Model.MensajeOperativo
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+<div class="row g-4">
+    @foreach (var r in Model.Interfaz.Restaurantes)
+    {
+        var pct = (int)Math.Round(r.Carga * 100);
+        var colorBarra = pct >= 90 ? "bg-danger" : (pct >= 60 ? "bg-warning" : "bg-success");
+        var colorTexto = pct >= 90 ? "text-danger" : (pct >= 60 ? "text-warning-emphasis" : "text-success");
+        var etiquetaCarga = pct >= 90 ? "Saturado / Próximo al Límite" : (pct >= 60 ? "Alta Demanda" : "Fluido");
+
+        <div class="col-lg-4">
+            <div class="card card-clean bg-white p-4 h-100 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h5 class="fw-bold mb-0">@r.Nombre</h5>
+                        <span class="badge rounded-pill @(r.Disponible ? "bg-success-subtle text-success border border-success-subtle" : "bg-secondary-subtle text-secondary")">
+                            &#9679; @(r.Disponible ? "Abierto" : "Cerrado")
+                        </span>
+                    </div>
+
+                    <div class="mb-2 d-flex justify-content-between small">
+                        <span>Carga Actual de Cocina:</span>
+                        <b>@r.PedidosActivos / @r.CapacidadMaxima pedidos</b>
+                    </div>
+                    <div class="progress mb-1" style="height: 12px; border-radius: 999px;">
+                        <div class="progress-bar @colorBarra" style="width: @pct%;"></div>
+                    </div>
+                    <div class="small fw-semibold @colorTexto mb-3">@pct% — @etiquetaCarga</div>
+
+                    <form method="post" asp-page-handler="Liberar" class="mb-4">
+                        <input type="hidden" name="restauranteId" value="@r.Id" />
+                        <button type="submit" class="btn btn-primary w-100 fw-semibold" @(r.PedidosActivos == 0 ? "disabled" : "")>
+                            &#10003; Despachar Pedido (-1 Cupo)
+                        </button>
+                    </form>
+
+                    <hr />
+                    <h6 class="fw-bold small text-uppercase text-muted mb-3">Configuración Operativa del Local</h6>
+
+                    <form method="post" asp-page-handler="ActualizarLocal">
+                        <input type="hidden" name="restauranteId" value="@r.Id" />
+
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <label class="form-label mb-0 small fw-semibold">Capacidad Máxima Simultánea</label>
+                            <input type="number" name="capacidadMaxima" value="@r.CapacidadMaxima" min="1" max="30" class="form-control form-control-sm text-center" style="width: 80px;" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold mb-1">Tiempos Base de Cocina (minutos):</label>
+                            @foreach (var plato in r.TiemposPreparacion)
+                            {
+                                <div class="input-group input-group-sm mb-1">
+                                    <span class="input-group-text w-50 bg-light">@plato.Key</span>
+                                    <input type="number" name="tiempos[@plato.Key]" value="@plato.Value" min="1" max="120" class="form-control text-end" />
+                                    <span class="input-group-text bg-light">min</span>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" role="switch" name="disponible" value="true" id="sw-@r.Id" @(r.Disponible ? "checked" : "") />
+                            <label class="form-check-label small" for="sw-@r.Id">Local abierto y recibiendo pedidos</label>
+                        </div>
+
+                        <button type="submit" class="btn btn-outline-dark btn-sm w-100 fw-semibold">Guardar Cambios del Local</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    }
+</div>
