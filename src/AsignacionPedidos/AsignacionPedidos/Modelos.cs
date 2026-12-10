@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 
 namespace AsignacionPedidos;
 
-// ── Reloj simulable (punto 4) ─────────────────────────────────────────────────
+// ── Reloj simulable ───────────────────────────────────────────────────────────
 // Permite inyectar un reloj falso en pruebas sin cambiar las firmas de los módulos.
 public interface IReloj
 {
@@ -13,7 +12,7 @@ public interface IReloj
     double AhoraEnMinutos { get; }
 }
 
-/// <summary>Reloj real: convierte DateTime.UtcNow a minutos desde el inicio de la época Unix.</summary>
+/// <summary>Reloj real: convierte DateTime.UtcNow a minutos desde la época Unix.</summary>
 public sealed class RelojReal : IReloj
 {
     public static readonly IReloj Instancia = new RelojReal();
@@ -116,12 +115,6 @@ public class Pedido
     /// </summary>
     public double? TiempoComprometido { get; set; }
 
-    /// <summary>
-    /// Momento de ingreso del pedido al sistema, en minutos (misma unidad que IReloj).
-    /// Se asigna desde los asignadores al recibir el pedido.
-    /// </summary>
-    public double HoraIngresoMin { get; set; }
-
     public IReadOnlyList<string> ProductosEfectivos
     {
         get
@@ -182,8 +175,9 @@ public class Resultado
     public double TiempoEsperaEnColaMin { get; set; }
 
     /// <summary>
-    /// Indica si (espera en cola + tiempo estimado de preparación) está dentro del
-    /// TiempoComprometido del pedido. Null si el pedido no tiene TiempoComprometido.
+    /// Solo se calcula cuando Estado == Asignado y el pedido tiene TiempoComprometido.
+    /// Indica si (espera en cola + tiempo estimado) ≤ TiempoComprometido.
+    /// Null en EnEspera, SinOpciones, o cuando el pedido no tiene TiempoComprometido.
     /// </summary>
     public bool? DentroDelSLA { get; set; }
 
@@ -197,22 +191,22 @@ public class Resultado
         Restaurante? restaurante, double tiempoEstimado, string motivo,
         long tiempoEjecucionNs = 0, double tiempoEsperaEnColaMin = 0)
     {
-        // SLA: espera en cola + preparación <= TiempoComprometido
-        bool? dentroDelSla = pedido.TiempoComprometido.HasValue
+        // DentroDelSLA solo tiene sentido cuando el pedido queda Asignado y tiene SLA definido.
+        bool? dentroDelSla = (estado == EstadoPedido.Asignado && pedido.TiempoComprometido.HasValue)
             ? (tiempoEsperaEnColaMin + tiempoEstimado) <= pedido.TiempoComprometido.Value
             : null;
 
         return new Resultado
         {
-            PedidoId            = pedido.Id,
-            Estado              = estado,
-            RestauranteId       = restaurante?.Id,
-            RestauranteNombre   = restaurante?.Nombre ?? "-",
-            TiempoEstimado      = tiempoEstimado,
-            Motivo              = motivo,
-            TiempoEjecucionNs   = tiempoEjecucionNs,
+            PedidoId              = pedido.Id,
+            Estado                = estado,
+            RestauranteId         = restaurante?.Id,
+            RestauranteNombre     = restaurante?.Nombre ?? "-",
+            TiempoEstimado        = tiempoEstimado,
+            Motivo                = motivo,
+            TiempoEjecucionNs     = tiempoEjecucionNs,
             TiempoEsperaEnColaMin = tiempoEsperaEnColaMin,
-            DentroDelSLA        = dentroDelSla,
+            DentroDelSLA          = dentroDelSla,
         };
     }
 }
