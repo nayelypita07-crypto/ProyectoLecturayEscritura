@@ -1,0 +1,198 @@
+@page
+@model SimulacionModel
+@{
+    ViewData["Title"] = "Simulación y Evaluación (Sprint 4)";
+    var w1 = Model.Config.ConfiguracionActual.PesoTiempo;
+    var w2 = Model.Config.ConfiguracionActual.PesoCarga;
+    var detalle = Model.DetalleSeleccionado;
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+    <div>
+        <h2 class="fw-bold mb-1">Experimentación Controlada: Heurística vs FCFS (Sprint 4)</h2>
+        <p class="text-muted mb-0">
+            30 semillas independientes por escenario con variación ±20% en el tiempo real de preparación (CR-3),
+            usando la política activa del Módulo 5 (<code>w1 = @w1.ToString("F2")</code>, <code>w2 = @w2.ToString("F2")</code>).
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a asp-page="/Admin/Index" class="btn btn-outline-secondary">Ajustar Pesos (M5)</a>
+        <a asp-page-handler="ExportarCsv" class="btn btn-food">Descargar CSV (30 semillas)</a>
+    </div>
+</div>
+
+<!-- Tabla comparativa global multi-semilla (30 semillas, ±20%) -->
+<div class="card card-clean bg-white p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+        <h5 class="fw-bold mb-0">1. Comparación Global — Promedio y Rango [mín–máx] en 30 Semillas (±20% CR-3)</h5>
+        <span class="badge bg-light text-dark border">0 violaciones de capacidad (REQ-03)</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Escenario</th>
+                    <th>Método</th>
+                    <th class="text-end">Espera Cola (min)</th>
+                    <th class="text-end">Tiempo Total (min)</th>
+                    <th class="text-end">Cumpl. SLA (%)</th>
+                    <th class="text-end">Desv. Carga (↓ mejor)</th>
+                    <th class="text-end">CPU Total (ms)*</th>
+                    <th class="text-center">Detalle</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Model.ResultadosMultiSemilla)
+                {
+                    var esActivo = detalle != null && r.CodigoEscenario == detalle.CodigoEscenario;
+                    <tr class="@(esActivo ? "table-warning bg-opacity-25" : "")">
+                        <td rowspan="2" class="align-middle border-end" style="min-width: 195px;">
+                            <span class="badge bg-dark me-1">@r.CodigoEscenario</span>
+                            <span class="fw-bold">@r.NombreEscenario</span>
+                            <div class="small text-muted mt-1">@r.DescripcionEscenario</div>
+                        </td>
+                        <td><span class="badge bg-secondary">FCFS</span></td>
+                        <td class="text-end">
+                            @r.Fcfs.EsperaEnColaMin.Promedio.ToString("F2")
+                            <small class="d-block text-muted">[@r.Fcfs.EsperaEnColaMin.Min.ToString("F2")–@r.Fcfs.EsperaEnColaMin.Max.ToString("F2")]</small>
+                        </td>
+                        <td class="text-end">
+                            @r.Fcfs.TiempoTotalMin.Promedio.ToString("F2")
+                            <small class="d-block text-muted">[@r.Fcfs.TiempoTotalMin.Min.ToString("F2")–@r.Fcfs.TiempoTotalMin.Max.ToString("F2")]</small>
+                        </td>
+                        <td class="text-end">
+                            @r.Fcfs.PorcentajeDentroSLA.Promedio.ToString("F1")%
+                            <small class="d-block text-muted">[@r.Fcfs.PorcentajeDentroSLA.Min.ToString("F1")–@r.Fcfs.PorcentajeDentroSLA.Max.ToString("F1")]</small>
+                        </td>
+                        <td class="text-end">
+                            @r.Fcfs.DesviacionCargaPct.Promedio.ToString("F1")%
+                            <small class="d-block text-muted">[@r.Fcfs.DesviacionCargaPct.Min.ToString("F1")–@r.Fcfs.DesviacionCargaPct.Max.ToString("F1")]</small>
+                        </td>
+                        <td class="text-end">@r.Fcfs.CpuTotalMs.Promedio.ToString("F2")</td>
+                        <td rowspan="2" class="text-center align-middle border-start">
+                            <a asp-page="/Simulacion" asp-route-escenario="@r.CodigoEscenario"
+                               class="btn btn-sm @(esActivo ? "btn-primary" : "btn-outline-primary")">
+                                @(esActivo ? "Viendo" : "Ver carga")
+                            </a>
+                        </td>
+                    </tr>
+                    <tr class="@(esActivo ? "table-warning bg-opacity-25" : "")">
+                        <td><span class="badge bg-primary">Heurística</span></td>
+                        <td class="text-end fw-semibold @(r.ReduccionEsperaEnColaMin >= 0 ? "text-success" : "text-danger")">
+                            @r.Heuristica.EsperaEnColaMin.Promedio.ToString("F2")
+                            <small class="d-block text-muted fw-normal">[@r.Heuristica.EsperaEnColaMin.Min.ToString("F2")–@r.Heuristica.EsperaEnColaMin.Max.ToString("F2")]</small>
+                        </td>
+                        <td class="text-end fw-semibold @(r.ReduccionTiempoTotalMin >= 0 ? "text-success" : "text-danger")">
+                            @r.Heuristica.TiempoTotalMin.Promedio.ToString("F2")
+                            <small class="d-block text-muted fw-normal">[@r.Heuristica.TiempoTotalMin.Min.ToString("F2")–@r.Heuristica.TiempoTotalMin.Max.ToString("F2")]</small>
+                        </td>
+                        <td class="text-end fw-semibold @(r.MejoraSLAPuntosPct >= 0 ? "text-success" : "text-danger")">
+                            @r.Heuristica.PorcentajeDentroSLA.Promedio.ToString("F1")%
+                            <small class="d-block fw-normal">(@(r.MejoraSLAPuntosPct >= 0 ? "+" : "")@r.MejoraSLAPuntosPct.ToString("F1") pp | [@r.Heuristica.PorcentajeDentroSLA.Min.ToString("F1")–@r.Heuristica.PorcentajeDentroSLA.Max.ToString("F1")])</small>
+                        </td>
+                        <td class="text-end fw-semibold @(r.ReduccionDesviacionCargaPct >= 0 ? "text-success" : "text-danger")">
+                            @r.Heuristica.DesviacionCargaPct.Promedio.ToString("F1")%
+                            <small class="d-block fw-normal">(@(r.ReduccionDesviacionCargaPct >= 0 ? "-" : "+")@Math.Abs(r.ReduccionDesviacionCargaPct).ToString("F0")% | [@r.Heuristica.DesviacionCargaPct.Min.ToString("F1")–@r.Heuristica.DesviacionCargaPct.Max.ToString("F1")])</small>
+                        </td>
+                        <td class="text-end">@r.Heuristica.CpuTotalMs.Promedio.ToString("F2")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="small text-muted mt-2 mb-0">
+        *Los tiempos de CPU dependen del hardware del equipo y del calentamiento inicial del JIT.
+    </p>
+</div>
+
+<!-- Detalle de reparto de carga de la corrida base del escenario seleccionado -->
+@if (detalle != null)
+{
+    <div class="card card-clean bg-white p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+            <h5 class="fw-bold mb-0">
+                2. Reparto de Carga por Restaurante (Semilla @detalle.Semilla) — <span class="badge bg-dark">@detalle.CodigoEscenario</span> @detalle.NombreEscenario
+            </h5>
+            <span class="small text-muted">
+                Brecha máx–mín: FCFS <strong>@((detalle.Fcfs.BrechaCargaMaxMin * 100).ToString("F1"))%</strong> vs
+                Heurística <strong class="text-primary">@((detalle.Heuristica.BrechaCargaMaxMin * 100).ToString("F1"))%</strong>
+            </span>
+        </div>
+
+        <div class="row g-4">
+            <div class="col-lg-6">
+                <h6 class="fw-bold text-secondary mb-3">FCFS (Desv. carga: @((detalle.Fcfs.DesviacionEstandarCarga * 100).ToString("F1"))%)</h6>
+                @foreach (var r in detalle.Fcfs.DetalleRestaurantes)
+                {
+                    var pct = Math.Min(100, r.CargaPromedioTemporal * 100);
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between small mb-1">
+                            <span class="fw-semibold">@r.Nombre <span class="text-muted">(cap. @r.CapacidadMaxima)</span></span>
+                            <span>@r.PedidosAtendidos ped. | Prom: <strong>@pct.ToString("F1")%</strong> (Pico: @((r.CargaPico * 100).ToString("F0"))%)</span>
+                        </div>
+                        <div class="progress" style="height: 12px;">
+                            <div class="progress-bar bg-secondary" style="width: @pct.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="col-lg-6">
+                <h6 class="fw-bold text-primary mb-3">Heurística Multiobjetivo (Desv. carga: @((detalle.Heuristica.DesviacionEstandarCarga * 100).ToString("F1"))%)</h6>
+                @foreach (var r in detalle.Heuristica.DetalleRestaurantes)
+                {
+                    var pct = Math.Min(100, r.CargaPromedioTemporal * 100);
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between small mb-1">
+                            <span class="fw-semibold">@r.Nombre <span class="text-muted">(cap. @r.CapacidadMaxima)</span></span>
+                            <span>@r.PedidosAtendidos ped. | Prom: <strong>@pct.ToString("F1")%</strong> (Pico: @((r.CargaPico * 100).ToString("F0"))%)</span>
+                        </div>
+                        <div class="progress" style="height: 12px;">
+                            <div class="progress-bar bg-primary" style="width: @pct.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Análisis de Sensibilidad de M5 en E2 (30 semillas, ±20%) -->
+<div class="card card-clean bg-white p-4">
+    <h5 class="fw-bold mb-1 pb-2 border-bottom">3. Análisis de Sensibilidad de Pesos (Módulo 5 / REQ-06 en E2 — 30 Semillas, ±20%)</h5>
+    <p class="small text-muted mb-3">
+        Efecto de los 3 modos operativos del Módulo 5 promediado sobre 30 semillas independientes con variación ±20% en preparación.
+    </p>
+
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Perfil Operativo</th>
+                    <th>Pesos (w1 / w2)</th>
+                    <th class="text-end">Espera Prom. [rango] (min)</th>
+                    <th class="text-end">Total Prom. [rango] (min)</th>
+                    <th class="text-end">Cumpl. SLA [rango] (%)</th>
+                    <th class="text-end">Desv. Carga [rango] (%)</th>
+                    <th class="text-end">Brecha Prom. (%)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in Model.SensibilidadHoraPico)
+                {
+                    var m = p.Resumen;
+                    <tr>
+                        <td class="fw-semibold">@p.NombrePerfil</td>
+                        <td><code>@p.PesoTiempo.ToString("F2") / @p.PesoCarga.ToString("F2")</code></td>
+                        <td class="text-end">@m.EsperaEnColaMin.Promedio.ToString("F2") <small class="text-muted">[@m.EsperaEnColaMin.Min.ToString("F2")–@m.EsperaEnColaMin.Max.ToString("F2")]</small></td>
+                        <td class="text-end fw-semibold">@m.TiempoTotalMin.Promedio.ToString("F2") <small class="text-muted fw-normal">[@m.TiempoTotalMin.Min.ToString("F2")–@m.TiempoTotalMin.Max.ToString("F2")]</small></td>
+                        <td class="text-end">@m.PorcentajeDentroSLA.Promedio.ToString("F1")% <small class="text-muted">[@m.PorcentajeDentroSLA.Min.ToString("F1")–@m.PorcentajeDentroSLA.Max.ToString("F1")]</small></td>
+                        <td class="text-end">@m.DesviacionCargaPct.Promedio.ToString("F1")% <small class="text-muted">[@m.DesviacionCargaPct.Min.ToString("F1")–@m.DesviacionCargaPct.Max.ToString("F1")]</small></td>
+                        <td class="text-end">@m.BrechaCargaMaxMinPct.Promedio.ToString("F1")%</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

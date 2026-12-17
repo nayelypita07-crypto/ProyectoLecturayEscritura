@@ -342,4 +342,67 @@ public class RepositorioPedidosHibrido
 
         tx.Commit();
     }
+
+    public List<Pedido> ObtenerPedidosEnEsperaFifo()
+    {
+        var enEspera = new List<Pedido>();
+
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using var cmd = new NpgsqlCommand(@"
+            SELECT id, producto, restaurante_elegido_id
+            FROM pedidos
+            WHERE LOWER(estado) = 'enespera'
+            ORDER BY id ASC", conn);
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            enEspera.Add(new Pedido
+            {
+                Id = reader.GetInt32(0),
+                Producto = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                RestauranteElegidoId = reader.IsDBNull(2) ? null : reader.GetInt32(2)
+            });
+        }
+
+        return enEspera;
+    }
+
+    public bool ActualizarPedidoEnEsperaEnDb(Resultado resultado)
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        int filas;
+        using (var cmd = new NpgsqlCommand(@"
+            UPDATE pedidos
+            SET restaurante_asignado_id = @asignado,
+                estado = @estado,
+                tiempo_estimado = @tiempo,
+                motivo = @motivo
+            WHERE id = @id
+              AND LOWER(estado) = 'enespera'", conn, tx))
+        {
+            cmd.Parameters.AddWithValue("asignado", (object?)resultado.RestauranteId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("estado", resultado.Estado.ToString());
+            cmd.Parameters.AddWithValue("tiempo", resultado.TiempoEstimado);
+            cmd.Parameters.AddWithValue("motivo", resultado.Motivo);
+            cmd.Parameters.AddWithValue("id", resultado.PedidoId);
+            filas = cmd.ExecuteNonQuery();
+        }
+
+        if (filas > 0 && resultado.Estado == EstadoPedido.Asignado && resultado.RestauranteId.HasValue)
+        {
+            using var cmdRest = new NpgsqlCommand(
+                "UPDATE restaurantes SET pedidos_activos = pedidos_activos + 1 WHERE id = @id", conn, tx);
+            cmdRest.Parameters.AddWithValue("id", resultado.RestauranteId.Value);
+            cmdRest.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return filas > 0;
+    }
 }

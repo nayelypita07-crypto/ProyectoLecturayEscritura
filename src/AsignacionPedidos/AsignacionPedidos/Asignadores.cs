@@ -10,7 +10,7 @@ public class AsignadorHeuristico
 {
     private readonly ModuloElegibilidad _m1 = new();
     private readonly ModuloEstimador    _m2 = new();
-    private readonly ModuloEvaluador    _m3;
+    private ModuloEvaluador             _m3;
     private readonly ModuloCapacidad    _m4 = new();
     private readonly IReloj             _reloj;
 
@@ -20,6 +20,12 @@ public class AsignadorHeuristico
     {
         _m3    = new ModuloEvaluador(config ?? new ConfiguracionHeuristica(), _m2);
         _reloj = reloj ?? RelojReal.Instancia;
+    }
+
+    public void ActualizarConfiguracion(ConfiguracionHeuristica config)
+    {
+        if (config == null) throw new ArgumentNullException(nameof(config));
+        _m3 = new ModuloEvaluador(config, _m2);
     }
 
     public List<Opcion> Recomendar(Pedido pedido, IEnumerable<Restaurante> restaurantes)

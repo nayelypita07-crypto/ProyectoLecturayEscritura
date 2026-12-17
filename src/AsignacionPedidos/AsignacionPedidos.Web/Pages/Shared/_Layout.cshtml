@@ -34,6 +34,11 @@
             border-color: var(--accent-food-hover);
             color: #fff;
         }
+        .card-clean {
+            border: 1px solid #E2E8F0;
+            border-radius: 1rem;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        }
         .role-icon {
             width: 54px;
             height: 54px;
@@ -77,7 +82,11 @@
                     <span>FoodPoint</span>
                 </a>
 
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center flex-wrap gap-2">
+                    <a class="btn btn-sm btn-outline-warning rounded-pill px-3" asp-page="/Simulacion">
+                        <i class="bi bi-graph-up-arrow me-1"></i> Simulación (Sprint 4)
+                    </a>
+
                     @if (!string.IsNullOrEmpty(rolActivo))
                     {
                         <span class="badge rounded-pill bg-light text-dark px-3 py-2">
@@ -104,8 +113,8 @@
 
     <footer class="border-top bg-white py-3 text-muted small">
         <div class="container d-flex justify-content-between flex-wrap gap-2">
-            <span><i class="bi bi-heart-fill text-danger me-1"></i> <strong>FoodPoint</strong> — Plataforma de pedidos de comida</span>
-            <span>Catálogo e historial en tiempo real</span>
+            <span><i class="bi bi-heart-fill text-danger me-1"></i> <strong>FoodPoint</strong> — Plataforma de asignación dinámica de pedidos (M1–M6 + Sprint 4)</span>
+            <span>Catálogo, colas FIFO y evaluación empírica en tiempo real</span>
         </div>
     </footer>
 

@@ -20,4 +20,15 @@ public class ModuloConfiguracion
         ConfiguracionActual.PesoCarga = pesoCarga;
         _repoMongo.Guardar(ConfiguracionActual);
     }
+
+    public void ActualizarPesosPorcentaje(int porcentajeTiempo)
+    {
+        var clamped = Math.Clamp(porcentajeTiempo, 0, 100);
+        double w1 = Math.Round(clamped / 100.0, 2);
+        double w2 = Math.Round(1.0 - w1, 2);
+        ActualizarPesos(w1, w2);
+    }
+
+    public int ObtenerPorcentajeTiempo() =>
+        (int)Math.Round(ConfiguracionActual.PesoTiempo * 100.0);
 }

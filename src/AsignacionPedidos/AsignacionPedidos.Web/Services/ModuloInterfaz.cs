@@ -90,6 +90,7 @@ public class ModuloInterfaz
     {
         Restaurantes = _repoHibrido.ObtenerRestaurantesCompletos();
         _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
+        var asignadorTemporal = new AsignadorHeuristico(_configService.ConfiguracionActual);
         var pedido = new Pedido
         {
             Id = _contadorPedidos++,
@@ -97,7 +98,7 @@ public class ModuloInterfaz
             RestauranteElegidoId = restauranteElegidoId
         };
 
-        var resultado = _asignador.Asignar(pedido, Restaurantes);
+        var resultado = asignadorTemporal.Asignar(pedido, Restaurantes);
 
         _repoHibrido.GuardarResultadoPedido(pedido, resultado);
         RefrescarDesdeBases();
@@ -130,6 +131,7 @@ public class ModuloInterfaz
             nuevasImagenesProductos,
             nuevoLogoDataUrl);
 
+        ReasignarEnEsperaTrasLiberar(restauranteId);
         RefrescarDesdeBases();
     }
 
@@ -150,11 +152,23 @@ public class ModuloInterfaz
     private void ReasignarEnEsperaTrasLiberar(int restauranteId)
     {
         var localesActualizados = _repoHibrido.ObtenerRestaurantesCompletos();
-        _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
+        var pedidosEnEspera = _repoHibrido.ObtenerPedidosEnEsperaFifo();
+        if (pedidosEnEspera.Count == 0) return;
 
-        // Si tu AsignadorHeuristico expone LiberarYReasignar, invócalo aquí y persiste
-        // los pedidos que pasen de EnEspera a Asignado en PostgreSQL (+1 en pedidos_activos).
-        _ = localesActualizados;
-        _ = restauranteId;
+        // Reevalúa los pedidos EnEspera desde PostgreSQL en orden FIFO (sobrevive reinicios
+        // de la app y evita bloqueo en cabeza si el primero espera por un local específico).
+        var evaluadorCola = new AsignadorHeuristico(_configService.ConfiguracionActual);
+
+        foreach (var pedido in pedidosEnEspera)
+        {
+            if (string.IsNullOrWhiteSpace(pedido.Producto)) continue;
+
+            var resultado = evaluadorCola.Asignar(pedido, localesActualizados);
+            if (resultado.Estado == EstadoPedido.Asignado || resultado.Estado == EstadoPedido.SinOpciones)
+            {
+                resultado.PedidoId = pedido.Id;
+                _repoHibrido.ActualizarPedidoEnEsperaEnDb(resultado);
+            }
+        }
     }
 }
