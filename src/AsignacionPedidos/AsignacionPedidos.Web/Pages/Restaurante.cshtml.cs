@@ -16,11 +16,23 @@ public class RestauranteModel : PageModel
 
     public void OnGet() { }
 
+    public IActionResult OnPostDespachar(int restauranteId, int pedidoId)
+    {
+        var rest = Interfaz.Restaurantes.FirstOrDefault(r => r.Id == restauranteId);
+        var ok = Interfaz.DespacharComanda(restauranteId, pedidoId);
+
+        MensajeOperativo = ok
+            ? $"Comanda #{pedidoId} despachada en {rest?.Nombre}. Cupo de cocina liberado."
+            : $"No se pudo despachar la comanda #{pedidoId} (puede que ya haya sido despachada).";
+
+        return Page();
+    }
+
     public IActionResult OnPostLiberar(int restauranteId)
     {
         var rest = Interfaz.Restaurantes.FirstOrDefault(r => r.Id == restauranteId);
         Interfaz.LiberarPedido(restauranteId);
-        MensajeOperativo = $"Pedido despachado en {rest?.Nombre}. Se liberó 1 cupo en cocina.";
+        MensajeOperativo = $"Cupo liberado en {rest?.Nombre}.";
         return Page();
     }
 
