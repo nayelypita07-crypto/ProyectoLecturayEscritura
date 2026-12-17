@@ -5,7 +5,7 @@ using System.Linq;
 namespace AsignacionPedidos;
 
 /// <summary>
-/// Catálogo de escenarios controlados y reproducibles (semilla fija) para la evaluación
+/// Catálogo de escenarios controlados y reproducibles (semilla configurable) para la evaluación
 /// empírica del Sprint 4: distintos volúmenes, capacidades, tiempos de preparación y
 /// preferencias de cliente.
 /// </summary>
@@ -20,6 +20,15 @@ public static class EscenariosSimulacion
         CrearEscenario5EstresYEscalabilidad()
     };
 
+    public static List<(int SemillaBase, Func<int, EscenarioSimulacion> Fabrica)> ObtenerFabricasEscenarios() => new()
+    {
+        (101, CrearEscenario1DemandaBaja),
+        (202, CrearEscenario2HoraPico),
+        (303, CrearEscenario3CuelloDeBotellaAsimetrico),
+        (404, CrearEscenario4PreferenciaMixtaYCombos),
+        (505, CrearEscenario5EstresYEscalabilidad)
+    };
+
     public static EscenarioSimulacion? ObtenerPorCodigo(string codigo) =>
         ObtenerTodos().FirstOrDefault(e =>
             string.Equals(e.Codigo, codigo, StringComparison.OrdinalIgnoreCase));
@@ -28,9 +37,8 @@ public static class EscenariosSimulacion
     /// E1 — Operación tranquila: 30 pedidos en ~60 min, 4 restaurantes con capacidad holgada.
     /// Permite verificar comportamiento base sin saturación extrema.
     /// </summary>
-    public static EscenarioSimulacion CrearEscenario1DemandaBaja()
+    public static EscenarioSimulacion CrearEscenario1DemandaBaja(int semilla = 101)
     {
-        const int semilla = 101;
         var rng = new Random(semilla);
 
         var restaurantes = new List<Restaurante>
@@ -78,9 +86,8 @@ public static class EscenariosSimulacion
     /// E2 — Hora pico: 120 pedidos con llegadas rápidas sobre 5 restaurantes de capacidades heterogéneas.
     /// Genera congestión real, colas de espera y presión sobre el cumplimiento del SLA.
     /// </summary>
-    public static EscenarioSimulacion CrearEscenario2HoraPico()
+    public static EscenarioSimulacion CrearEscenario2HoraPico(int semilla = 202)
     {
-        const int semilla = 202;
         var rng = new Random(semilla);
 
         var restaurantes = new List<Restaurante>
@@ -128,11 +135,10 @@ public static class EscenariosSimulacion
     /// <summary>
     /// E3 — Capacidades asimétricas y cuello de botella: los restaurantes con menor ID tienen
     /// poca capacidad mientras los de mayor ID tienen mayor capacidad.
-    /// Evidencia el efecto de FCFS al saturar los primeros restaurantes en orden de ID.
+    /// Diseñado intencionalmente para exponer el sesgo de FCFS por orden de ID.
     /// </summary>
-    public static EscenarioSimulacion CrearEscenario3CuelloDeBotellaAsimetrico()
+    public static EscenarioSimulacion CrearEscenario3CuelloDeBotellaAsimetrico(int semilla = 303)
     {
-        const int semilla = 303;
         var rng = new Random(semilla);
 
         var restaurantes = new List<Restaurante>
@@ -168,7 +174,7 @@ public static class EscenariosSimulacion
         {
             Codigo = "E3",
             Nombre = "Capacidades Asimétricas (Cuello de Botella)",
-            Descripcion = "80 pedidos, 4 restaurantes con fuerte asimetría de capacidad (2, 2, 6, 6). Mide equilibrio de carga y prevención de cuellos de botella.",
+            Descripcion = "80 pedidos, 4 restaurantes con asimetría de capacidad (2, 2, 6, 6) diseñada para exponer el sesgo por ID de FCFS.",
             Semilla = semilla,
             Restaurantes = restaurantes,
             Llegadas = llegadas
@@ -176,13 +182,12 @@ public static class EscenariosSimulacion
     }
 
     /// <summary>
-    /// E4 — Preferencia mixta del cliente y pedidos multiprodcuto (combos):
+    /// E4 — Preferencia mixta del cliente y pedidos multiproducto (combos):
     /// ~35% de los clientes eligen explícitamente su restaurante favorito y ~30% piden combo.
-    /// Evalúa el trade-off documentado en §3 (respetar preferencia vs equilibrar carga).
+    /// Ambos métodos (Heurística y FCFS) respetan la elección del cliente.
     /// </summary>
-    public static EscenarioSimulacion CrearEscenario4PreferenciaMixtaYCombos()
+    public static EscenarioSimulacion CrearEscenario4PreferenciaMixtaYCombos(int semilla = 404)
     {
-        const int semilla = 404;
         var rng = new Random(semilla);
 
         var restaurantes = new List<Restaurante>
@@ -226,7 +231,7 @@ public static class EscenariosSimulacion
         {
             Codigo = "E4",
             Nombre = "Preferencia Mixta y Combos",
-            Descripcion = "100 pedidos (35% con restaurante elegido por cliente, 30% combos multiprodcuto) en 5 restaurantes. Evalúa el trade-off de §3.",
+            Descripcion = "100 pedidos (35% con restaurante elegido por cliente, 30% combos multiproducto) en 5 restaurantes.",
             Semilla = semilla,
             Restaurantes = restaurantes,
             Llegadas = llegadas
@@ -237,9 +242,8 @@ public static class EscenariosSimulacion
     /// E5 — Estrés y escalabilidad (ISO/IEC 25010): 500 pedidos sobre 10 restaurantes
     /// con tiempos y capacidades diversas. Evalúa tiempo de ejecución y comportamiento masivo.
     /// </summary>
-    public static EscenarioSimulacion CrearEscenario5EstresYEscalabilidad()
+    public static EscenarioSimulacion CrearEscenario5EstresYEscalabilidad(int semilla = 505)
     {
-        const int semilla = 505;
         var rng = new Random(semilla);
 
         var restaurantes = new List<Restaurante>();
@@ -268,7 +272,6 @@ public static class EscenariosSimulacion
             minuto += 0.15 + rng.NextDouble() * 0.28; // ~4.5 pedidos/min
             string prod = productos[rng.Next(productos.Length)];
             int? elegido = rng.NextDouble() < 0.15 ? rng.Next(1, 11) : null;
-            // Si eligió un restaurante que no ofrece Pizza, cambiamos a Hamburguesa para que sea válido
             if (elegido.HasValue && prod == "Pizza" && elegido.Value % 2 != 0)
                 prod = "Hamburguesa";
 

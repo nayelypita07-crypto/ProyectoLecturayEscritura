@@ -13,22 +13,24 @@ Para validar el artefacto frente al método base de comparación (**FCFS — Fir
 
 ### Condiciones de equidad experimental
 - Ambos métodos (**Heurística Multiobjetivo** y **FCFS**) se ejecutan sobre **clones idénticos** de los mismos restaurantes (capacidades, catálogos y tiempos base de preparación) y la misma secuencia temporal de llegada de pedidos.
-- Cada escenario emplea una **semilla determinista fija**, garantizando reproducibilidad exacta.
-- Al asignarse un pedido en el minuto $t$ con tiempo estimado $d$, el simulador programa automáticamente un evento de liberación de cocina en $t + d$, invocando `LiberarYReasignar` para procesar la cola FIFO y registrar esperas reales en cola (`TiempoEsperaEnColaMin`).
+- El protocolo ejecuta dos niveles de evaluación:
+  1. **Corrida determinista de referencia (1 semilla fija, 0 % de variación):** reproduce exactamente el modelo base de comparación (exportada en [resultados_sprint4.csv](resultados_sprint4.csv)).
+  2. **Evaluación robusta multi-semilla (30 semillas independientes por escenario, ±20 % de variación en el tiempo real de preparación):** introduce incertidumbre uniforme en $[0{,}80;\, 1{,}20]$ sobre el tiempo real que tarda la cocina (reflejando CR-3), aplicando el mismo factor determinista por `Pedido.Id` a ambos métodos para preservar la equidad experimental, y reporta **promedio y rango [mín–máx]** (exportada en [resultados_sprint4_30semillas.csv](resultados_sprint4_30semillas.csv)).
+- Al asignarse un pedido en el minuto $t$, el simulador programa la liberación de cocina en $t + t_{\text{real}}$, invocando `LiberarYReasignar` para procesar la cola FIFO y registrar esperas reales en cola (`TiempoEsperaEnColaMin`).
 - Ambos motores respetan la elección explícita del cliente (`RestauranteElegidoId`) y la restricción fija de capacidad (`CapacidadMaxima`, REQ-03).
 
 ### Catálogo de escenarios simulados
 
-| Código | Escenario | Restaurantes | Pedidos | Semilla | Propósito experimental |
+| Código | Escenario | Restaurantes | Pedidos | Semilla base | Propósito experimental |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **E1** | Demanda Baja / Normal | 4 (cap. 4–5) | 30 | 101 | Operación diaria sin saturación; valida tiempos y reparto base. |
 | **E2** | Hora Pico / Alta Demanda | 5 (cap. 3–5) | 120 | 202 | Alta tasa de llegadas (~1,2 ped/min); evalúa congestión, colas y SLA. |
-| **E3** | Capacidades Asimétricas (Cuello de Botella) | 4 (cap. 2, 2, 6, 6) | 80 | 303 | Locales pequeños primero en orden de ID; mide prevención de cuellos de botella. |
-| **E4** | Preferencia Mixta y Combos | 5 (cap. 3–5) | 100 | 404 | 35% con restaurante elegido por cliente y 30% combos multiprodcuto; valida trade-off §3. |
+| **E3** | Capacidades Asimétricas (Cuello de Botella) | 4 (cap. 2, 2, 6, 6) | 80 | 303 | Locales pequeños en los `Id` más bajos, diseñado intencionalmente para exponer a FCFS. |
+| **E4** | Preferencia Mixta y Combos | 5 (cap. 3–5) | 100 | 404 | 35 % con restaurante elegido por el cliente y 30 % combos multiproducto. |
 | **E5** | Estrés y Escalabilidad (ISO/IEC 25010) | 10 (cap. 3–7) | 500 | 505 | Carga intensiva (~4,5 ped/min); evalúa desempeño computacional y estabilidad. |
 
 ### Métricas evaluadas (§4.1)
-1. **Tiempo promedio de espera en cola** (`min`) y **tiempo total promedio** (`espera + preparación`, `min`).
+1. **Tiempo promedio de espera en cola** (`min`) y **tiempo total promedio** (`espera + preparación real`, `min`).
 2. **Porcentaje de pedidos atendidos dentro del tiempo comprometido (SLA)** (`DentroDelSLA`).
 3. **Reparto de la carga entre restaurantes:** desviación estándar de la ocupación promedio temporal (`Desv. Carga %`, menor = más equilibrado) y brecha entre el restaurante más y menos cargado (`Brecha Máx–Mín %`).
 4. **Tiempo de ejecución del motor:** promedio por decisión (`µs`) y tiempo total acumulado (`ms`), medido con `Stopwatch` (eficiencia de desempeño ISO/IEC 25010).
@@ -36,95 +38,105 @@ Para validar el artefacto frente al método base de comparación (**FCFS — Fir
 
 ---
 
-## 2. Resultados Comparativos: Heurística (60/40) vs FCFS
+## 2. Resultados Comparativos: Evaluación Robusta (30 Semillas, ±20 % Variación CR-3)
 
-Datos generados con `dotnet run --project src/AsignacionPedidos/AsignacionPedidos.Demo -- --sprint4 --csv docs/resultados_sprint4.csv` (archivo exportado en [resultados_sprint4.csv](resultados_sprint4.csv)).
+Datos generados con `dotnet run --project src/AsignacionPedidos/AsignacionPedidos.Demo -- --sprint4 --csv docs/resultados_sprint4.csv --csv-multi docs/resultados_sprint4_30semillas.csv` (archivo [resultados_sprint4_30semillas.csv](resultados_sprint4_30semillas.csv)). Se reporta **promedio [mín–máx]** sobre 30 semillas independientes con política **60/40** frente a **FCFS** (0 violaciones de capacidad en las 300 corridas).
 
-| Esc. | Método | Asig. | Encolados | Espera Prom. (min) | Prep. Prom. (min) | Total Prom. (min) | Cumpl. SLA (%) | Desv. Carga (%) | Brecha Máx–Mín (%) | CPU Prom. (µs) | Total CPU (ms) | Viol. Cap. |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **E1** | FCFS | 30 | 0 | 0,00 | 12,74 | 12,74 | 100,0% | 27,0% | 71,4% | 5,47 | 0,16 | 0 |
-| **E1** | **Heurística (60/40)** | 30 | 0 | 0,00 | **10,32** | **10,32** | 100,0% | **5,8%** | **14,7%** | 22,21 | 0,67 | 0 |
-| **E2** | FCFS | 120 | 66 | 1,47 | 13,15 | 14,62 | 74,2% | 7,2% | 22,3% | 3,36 | 0,63 | 0 |
-| **E2** | **Heurística (60/40)** | 120 | **59** | **1,02** | **12,70** | **13,71** | **81,7%** | **3,7%** | **9,9%** | 10,88 | 1,95 | 0 |
-| **E3** | FCFS | 80 | 0 | 0,00 | 14,10 | 14,10 | 72,5% | 15,3% | 38,2% | 2,96 | 0,24 | 0 |
-| **E3** | **Heurística (60/40)** | 80 | 0 | 0,00 | **13,48** | **13,48** | **90,0%** | **11,6%** | **30,1%** | 6,75 | 0,54 | 0 |
-| **E4** | FCFS | 100 | 37 | 0,96 | 18,00 | 18,96 | 74,0% | 8,5% | 24,6% | 5,78 | 0,79 | 0 |
-| **E4** | **Heurística (60/40)** | 100 | **36** | **0,85** | 18,02 | **18,87** | 72,0% | **3,3%** | **9,7%** | 13,47 | 1,83 | 0 |
-| **E5** | FCFS | 500 | 424 | 14,67 | 17,95 | 32,62 | 25,2% | 3,2% | 10,3% | 5,69 | 5,26 | 0 |
-| **E5** | **Heurística (60/40)** | 500 | **400** | **13,01** | **17,65** | **30,66** | **32,6%** | **1,7%** | **5,9%** | 11,07 | 9,97 | 0 |
+| Esc. | Método | Espera Cola (min) prom [rango] | Tiempo Total (min) prom [rango] | Cumpl. SLA (%) prom [rango] | Desv. Carga (%) prom [rango] | Gana SLA / Carga (de 30) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **E1** | FCFS | 0,00 [0,00–0,00] | 14,68 [12,42–16,70] | 92,6% [80,0–100,0] | 27,6% [22,5–31,6] | — |
+| **E1** | **Heurística (60/40)** | 0,00 [0,00–0,00] | **11,73** [9,38–14,23] | **100,0%** [100,0–100,0] | **7,3%** [3,7–11,8] | 25 gana (5 emp.) / 30 |
+| **E2** | FCFS | 1,18 [0,08–2,86] | 14,57 [12,70–16,96] | 75,9% [55,8–90,0] | 6,9% [2,4–10,9] | — |
+| **E2** | **Heurística (60/40)** | **0,92** [0,01–2,32] | **13,92** [11,63–16,02] | **80,2%** [60,8–95,0] | **2,9%** [0,9–5,9] | 27 gana (1 emp.) / 29 |
+| **E3** | FCFS | 0,01 [0,00–0,07] | 13,67 [12,40–14,46] | 83,5% [71,2–93,8] | 15,7% [10,0–23,3] | — |
+| **E3** | **Heurística (60/40)** | 0,01 [0,00–0,12] | **13,23** [11,59–14,26] | **88,1%** [80,0–97,5] | **9,3%** [5,1–14,5] | 26 gana (1 emp.) / 30 |
+| **E4** | FCFS | 2,02 [0,94–4,38] | 19,91 [17,63–23,08] | 65,4% [44,0–84,0] | 9,5% [4,8–14,4] | — |
+| **E4** | **Heurística (60/40)** | **1,44** [0,59–3,03] | **18,93** [16,52–21,24] | **73,3%** [53,0–91,0] | **4,4%** [1,8–9,1] | 28 gana (1 emp.) / 30 |
+| **E5** | FCFS | 12,68 [9,51–16,28] | 30,24 [26,96–34,51] | 29,3% [21,2–35,4] | 3,2% [2,1–4,4] | — |
+| **E5** | **Heurística (60/40)** | **11,14** [8,23–14,46] | **28,37** [25,01–32,41] | **34,9%** [26,8–42,2] | **2,2%** [1,4–3,2] | 30 gana (0 emp.) / 29 |
 
-### Resumen de mejoras de la Heurística frente a FCFS
+### Resumen de mejoras promedio (30 semillas, ±20 %)
 
 | Escenario | Δ Espera en Cola | Δ Tiempo Total | Δ Cumplimiento SLA | Reducción Desv. Carga |
 | :--- | :---: | :---: | :---: | :---: |
-| **E1 — Demanda Baja** | 0,00 min | **−2,42 min (−19,0%)** | 0,0 pp (ambos 100%) | **−78,6%** |
-| **E2 — Hora Pico** | **−0,45 min (−30,6%)** | **−0,91 min (−6,2%)** | **+7,5 pp** | **−49,1%** |
-| **E3 — Capacidades Asimétricas** | 0,00 min | **−0,62 min (−4,4%)** | **+17,5 pp** | **−23,7%** |
-| **E4 — Preferencia Mixta y Combos** | **−0,11 min (−11,5%)** | **−0,10 min (−0,5%)** | −2,0 pp *(trade-off §3)* | **−61,0%** |
-| **E5 — Estrés (500 pedidos)** | **−1,67 min (−11,4%)** | **−1,96 min (−6,0%)** | **+7,4 pp** | **−46,1%** |
+| **E1 — Demanda Baja** | 0,00 min | **−2,95 min** | **+7,4 pp** | **−73,6%** |
+| **E2 — Hora Pico** | **−0,26 min** | **−0,65 min** | **+4,3 pp** | **−57,7%** |
+| **E3 — Capacidades Asimétricas** | 0,00 min | **−0,43 min** | **+4,6 pp** | **−40,5%** |
+| **E4 — Preferencia Mixta y Combos** | **−0,59 min** | **−0,97 min** | **+7,8 pp** | **−53,5%** |
+| **E5 — Estrés (500 pedidos)** | **−1,54 min** | **−1,87 min** | **+5,6 pp** | **−31,2%** |
 
-### Detalle del reparto de carga en E3 (Capacidades Asimétricas)
+---
 
-| Restaurante | Capacidad | FCFS: Pedidos | FCFS: Carga Prom. | Heurística: Pedidos | Heurística: Carga Prom. |
+## 3. Corrida Determinista Base (1 Semilla, 0 % Variación)
+
+Para trazabilidad directa con la corrida inicial determinista ([resultados_sprint4.csv](resultados_sprint4.csv)):
+
+| Esc. | Método | Asig. | Encolados | Espera Prom. (min) | Prep. Prom. (min) | Total Prom. (min) | Cumpl. SLA (%) | Desv. Carga (%) | Brecha Máx–Mín (%) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **E1** | FCFS | 30 | 0 | 0,00 | 12,74 | 12,74 | 100,0% | 27,0% | 71,4% |
+| **E1** | **Heurística (60/40)** | 30 | 0 | 0,00 | 10,32 | 10,32 | 100,0% | 5,8% | 14,7% |
+| **E2** | FCFS | 120 | 66 | 1,47 | 13,15 | 14,62 | 74,2% | 7,2% | 22,3% |
+| **E2** | **Heurística (60/40)** | 120 | 59 | 1,02 | 12,70 | 13,71 | 81,7% | 3,7% | 9,9% |
+| **E3** | FCFS | 80 | 0 | 0,00 | 14,10 | 14,10 | 72,5% | 15,3% | 38,2% |
+| **E3** | **Heurística (60/40)** | 80 | 0 | 0,00 | 13,48 | 13,48 | 90,0% | 11,6% | 30,1% |
+| **E4** | FCFS | 100 | 37 | 0,96 | 18,00 | 18,96 | 74,0% | 8,5% | 24,6% |
+| **E4** | **Heurística (60/40)** | 100 | 36 | 0,85 | 18,02 | 18,87 | 72,0% | 3,3% | 9,7% |
+| **E5** | FCFS | 500 | 424 | 14,67 | 17,95 | 32,62 | 25,2% | 3,2% | 10,3% |
+| **E5** | **Heurística (60/40)** | 500 | 400 | 13,01 | 17,65 | 30,66 | 32,6% | 1,7% | 5,9% |
+
+---
+
+## 4. Análisis de Sensibilidad de Pesos (Módulo 5 / REQ-06)
+
+Sobre el escenario **E2 (Hora Pico, 120 pedidos)** se evaluaron los tres perfiles operativos configurables del Módulo 5 promediados sobre **30 semillas independientes con ±20 % de variación**:
+
+| Perfil Operativo | Pesos ($w_1 / w_2$) | Espera Prom. [rango] (min) | Total Prom. [rango] (min) | Cumpl. SLA [rango] (%) | Desv. Carga [rango] (%) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Local Pequeño A | 2 | 15 | 86,4% | 15 | 87,3% |
-| Local Pequeño B | 2 | 12 | 82,9% | 13 | 79,8% |
-| Cocina Amplia C | 6 | 32 | 79,9% | 29 | 66,5% |
-| Cocina Amplia D | 6 | 21 | 48,2% | 23 | 57,2% |
+| **Modo Normal** | 0,60 / 0,40 | 0,92 [0,01–2,32] | 13,92 [11,63–16,02] | 80,2% [60,8–95,0] | 2,9% [0,9–5,9] |
+| **Modo Hora Pico** | 0,20 / 0,80 | 1,04 [0,01–2,58] | 14,16 [11,88–16,27] | 77,9% [55,0–93,3] | 2,2% [0,8–4,4] |
+| **Modo Express** | 0,85 / 0,15 | 0,92 [0,00–2,34] | 13,87 [11,47–16,06] | 80,0% [55,0–95,8] | 3,3% [1,5–7,0] |
+
+**Interpretación prudente:** Las diferencias en cumplimiento de SLA (entre 77,9 % y 80,2 %) y tiempo total promedio (13,87 a 14,16 min) son **pequeñas y presentan rangos ampliamente solapados**, por lo que **no resultan concluyentes** para declarar un único perfil como estrictamente superior en tiempo o SLA. El efecto más consistente se observa en el balanceo de carga: priorizar $w_2 = 0{,}80$ (Modo Hora Pico) reduce la desviación estándar promedio de ocupación a `2,2%` frente a `3,3%` en Modo Express.
 
 ---
 
-## 3. Análisis de Sensibilidad de Pesos (Módulo 5 / REQ-06)
+## 5. Hallazgos Principales y Tiempos de Ejecución
 
-Sobre el escenario **E2 (Hora Pico, 120 pedidos)** se evaluaron los tres perfiles operativos configurables desde el Módulo 5 sin modificar una sola línea de código:
-
-| Perfil Operativo | Pesos ($w_1 / w_2$) | Encolados | Espera Prom. (min) | Prep. Prom. (min) | Total Prom. (min) | Cumpl. SLA (%) | Desv. Carga (%) | Brecha Máx–Mín (%) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Modo Normal** | 0,60 / 0,40 | **59** | **1,02** | **12,70** | **13,71** | **81,7%** | 3,7% | 9,9% |
-| **Modo Hora Pico** | 0,20 / 0,80 | 66 | 1,10 | 12,72 | 13,82 | 79,2% | **2,7%** | **7,2%** |
-| **Modo Express** | 0,85 / 0,15 | 65 | 1,08 | 12,75 | 13,83 | 80,8% | 4,3% | 10,9% |
-
-**Interpretación:**
-- **Modo Normal (60/40)** ofrece el mejor punto de equilibrio general en hora pico (mayor SLA con 81,7% y menor tiempo total promedio).
-- **Modo Hora Pico (20/80)** reduce la desviación estándar de carga al mínimo (**2,7%**, brecha de 7,2%), confirmando que aumentar $w_2$ protege eficazmente cocinas saturadas.
-- **Modo Express (85/15)** prioriza restaurantes con menor tiempo base, produciendo una dispersión de carga mayor (4,3%), como es esperable en teoría multiobjetivo.
+1. **Equilibrio de carga consistente:** En las 30 semillas con ±20 % de variación, la heurística redujo la desviación estándar promedio de ocupación entre **−31,2 % y −73,6 %** frente a FCFS, logrando menor dispersión de carga en 29 o 30 de las 30 semillas de cada escenario.
+2. **Mejoras en SLA y tiempo total bajo incertidumbre:** En E1, E2, E3 y E5 la heurística superó consistentemente a FCFS en promedio (+4,3 a +7,8 pp en SLA). En **E1 y E3 la espera en cola es prácticamente nula (0,00–0,01 min)**, por lo que la mejora proviene de asignar restaurantes con menor tiempo de preparación y carga, no de reducir filas.
+3. **Comportamiento en E4 (Preferencia Mixta y Combos):** En la corrida determinista inicial de 1 semilla, la heurística no mejoró el SLA (−2,0 pp; 2 pedidos de 100); dicha diferencia fue pequeña y **no se puede atribuir a la preferencia del cliente**, dado que FCFS también la respeta. Al ampliar el análisis a 30 semillas con ±20 % de variación, la heurística promedió **+7,8 pp en SLA** (ganando en 28/30 semillas) y **−53,5 %** en desviación de carga.
+4. **Eficiencia de desempeño (ISO/IEC 25010):** En E5 (500 pedidos), la heurística completó todas las decisiones en **alrededor de 5–12 ms acumulados (alrededor de 10 ms en la corrida de referencia, valor que depende del equipo)**. En E1 el promedio por decisión en la primera corrida aparece más alto (~21 µs) debido al **arranque del compilador JIT** de .NET, estabilizándose en valores menores conforme avanza la ejecución.
+5. **Cumplimiento estricto de capacidad (REQ-03):** Se registraron **0 violaciones de `CapacidadMaxima`** en todas las corridas y perfiles.
 
 ---
 
-## 4. Hallazgos Principales y Validación del Artefacto
+## 6. Limitaciones del Estudio Experimental
 
-1. **Equilibrio de carga consistente en todos los escenarios:** La heurística redujo la desviación estándar de ocupación entre **−23,7% y −78,6%** respecto a FCFS en los 5 escenarios, evitando que los restaurantes con menor ID absorban toda la demanda inicial.
-2. **Mayor cumplimiento de SLA bajo congestión y asimetría:** En hora pico (E2), estrés masivo (E5) y capacidades asimétricas (E3), el cumplimiento del tiempo comprometido mejoró entre **+7,4 y +17,5 puntos porcentuales**, reduciendo tanto la espera en cola como el tiempo total promedio.
-3. **Confirmación empírica del trade-off de diseño (§3):** En E4 (35% de clientes con restaurante elegido explícitamente), respetar al 100% la preferencia del cliente restringe el margen de optimización de SLA (−2,0 pp respecto a FCFS en esa semilla), pero la heurística igualmente logró **−61,0%** menos desequilibrio de carga y menor espera promedio.
-4. **Eficiencia de desempeño (ISO/IEC 25010):** Aunque la heurística evalúa normalización y puntaje multiobjetivo, su tiempo promedio de decisión se mantuvo entre **6,7 y 22,2 microsegundos**, completando **500 pedidos en menos de 10 ms acumulados**, completamente imperceptible en una aplicación web en tiempo real.
-5. **Cumplimiento estricto de capacidad (REQ-03):** Se registraron **0 violaciones de `CapacidadMaxima`** en todas las simulaciones y las **82 pruebas automáticas xUnit** pasan al 100%.
+Para interpretar con rigor científico los resultados del Sprint 4, se documentan las siguientes limitaciones:
+
+1. **Dependencia de semilla en corridas únicas (mitigada):** La corrida base de referencia utiliza una sola semilla sin repeticiones, donde fluctuaciones pequeñas (como −2,0 pp en E4) no permiten sacar conclusiones definitivas. Esta limitación se mitigó incorporando la evaluación con **30 semillas independientes** (reportando promedio y rango), aunque los escenarios siguen siendo sintéticos.
+2. **Modelo sintético del tiempo real de preparación (CR-3):** En la corrida base el simulador emplea la misma fórmula del Módulo 2 tanto para estimar como para realizar el tiempo de preparación, mientras que el Taller 1 establece que dicho tiempo es variable e incierto (CR-3). En la evaluación multi-semilla se incorporó una variación aleatoria uniforme de **±20 %** sobre el tiempo real para mitigar esta limitación; no obstante, no se dispone aún de registros reales de cocinas independientes.
+3. **Diseño dirigido del Escenario E3:** E3 se construyó deliberadamente colocando los locales de menor capacidad (cap. 2) en los `Id` más bajos (1 y 2) para exponer el sesgo estructural de FCFS por orden de identificador; en redes donde los locales más grandes coincidan con los `Id` iniciales, la brecha frente a FCFS sería menor.
+4. **Origen de la mejora en escenarios sin cola (E1 y E3):** En E1 y E3 la espera en cola es cero (o prácticamente nula), por lo que las ganancias observadas responden a un menor tiempo de preparación por menor carga inicial, no a una reducción de colas de espera.
+5. **Alcance de la cobertura automática de pruebas:** Las **87 pruebas automáticas en xUnit** (71 del núcleo M1–M4/FCFS y 16 del simulador Sprint 4) verifican la lógica algorítmica y el motor experimental; la capa web y de persistencia (M5 y M6 en `AsignacionPedidos.Web`) aún no cuenta con pruebas automáticas de integración end-to-end.
 
 ---
 
-## 5. Verificación de Requerimientos y Calidad (ISO/IEC 25010)
+## 7. Verificación de Requerimientos y Calidad (ISO/IEC 25010)
 
 | Código | Descripción | Módulo(s) | Evidencia de Verificación | Estado |
 | :--- | :--- | :---: | :--- | :---: |
-| **REQ-01** | Filtrar restaurantes elegibles (disponibles y con todos los productos). | M1 | `ModuloElegibilidad` + pruebas `M1_*` en `PruebasMetodo.cs`. | Cumplido |
-| **REQ-02** | Puntaje multiobjetivo y recomendación ordenada respetando elección del cliente. | M2, M3, M4 | `ModuloEvaluador`, `AsignadorHeuristico.Recomendar` + pruebas `M3_*`, `M4_Respeta*` y E4. | Cumplido |
-| **REQ-03** | No superar la capacidad máxima y gestionar cola de espera FIFO con reasignación. | M4 | `ModuloCapacidad`, `LiberarYReasignar` + 0 violaciones en E1–E5. | Cumplido |
-| **REQ-04** | Estimar tiempo de preparación según productos y carga vigente. | M2 | `ModuloEstimador.EstimarTiempo` + pruebas `M2_*`. | Cumplido |
-| **REQ-05** | Decisión incremental heurística (sin programación entera). | M3 | Evaluación $O(R)$ por pedido (~11 µs promedio en E5). | Cumplido |
-| **REQ-06** | Parámetros y pesos configurables sin tocar el código. | M5 | `ConfiguracionHeuristica`, `ModuloConfiguracion`, vista `/Admin` y análisis de sensibilidad. | Cumplido |
-| **REQ-07** | Usar solo datos declarados por cada restaurante y entregar asignación + tiempo estimado. | M1, M2, M6 | `ModuloInterfaz`, vistas `/Index` y `/Restaurante`, `Resultado`. | Cumplido |
-| **ISO 25010** | Eficiencia de desempeño, mantenibilidad y adecuación funcional. | M1–M6 + Sim. | Arquitectura desacoplada, < 10 ms en 500 pedidos, 82/82 tests xUnit. | Cumplido |
+| **REQ-01** | Filtrar restaurantes elegibles (disponibles y con todos los productos). | M1 | `ModuloElegibilidad` + pruebas automáticas `M1_*` en `PruebasMetodo.cs`. | Verificado (xUnit) |
+| **REQ-02** | Puntaje multiobjetivo y recomendación ordenada respetando elección del cliente. | M2, M3, M4 | `ModuloEvaluador`, `AsignadorHeuristico.Recomendar` + pruebas `M3_*`, `M4_Respeta*` y E4. | Verificado (xUnit) |
+| **REQ-03** | No superar la capacidad máxima y gestionar cola de espera FIFO con reasignación. | M4 | `ModuloCapacidad`, `LiberarYReasignar` + 0 violaciones en 300 corridas. *(Pendiente sincronizar cola persistida en web al integrar Sprint 3 y 4).* | Verificado en núcleo |
+| **REQ-04** | Estimar el tiempo de preparación según productos y carga vigente. | M2 | `ModuloEstimador.EstimarTiempo` + pruebas automáticas `M2_*`. | Verificado (xUnit) |
+| **REQ-05** | Decisión incremental heurística (sin programación entera). | M3 | Evaluación $O(R)$ por pedido (~5–12 ms en 500 pedidos, según equipo). | Verificado (xUnit) |
+| **REQ-06** | Parámetros y pesos configurables sin tocar el código. | M5 | `ConfiguracionHeuristica`, `ModuloConfiguracion`, MongoDB (`configuracion_metodo`), vista `/Admin` y sensibilidad en E2. *(Verificación manual en web).* | Implementado |
+| **REQ-07** | Usar solo datos declarados por cada restaurante y entregar asignación + tiempo estimado. | M1, M2, M6 | `ModuloInterfaz`, vistas por rol y `Resultado`. *(Verificación manual en web).* | Implementado |
+| **ISO 25010** | Eficiencia de desempeño, mantenibilidad y adecuación funcional. | M1–M6 + Sim. | Arquitectura modular, alrededor de 10 ms en E5 (según equipo), 87/87 pruebas xUnit en núcleo y simulador. | Verificado |
 
 ---
 
-## 6. Sección 5 del Entregable — Operación del Artefacto en su Entorno de Práctica (Completada)
+## 8. Operación del Artefacto en su Entorno de Práctica (Resumen de Integración)
 
-> *Texto listo para incorporar en la Sección 5 del entregable metodológico final:*
-
-El artefacto opera como una aplicación web **ASP.NET Core (.NET 10)** estructurada alrededor de la biblioteca modular `AsignacionPedidos` (módulos M1–M4 y motor de simulación) y los servicios web `ModuloConfiguracion` (M5) y `ModuloInterfaz` (M6). La interfaz se organiza en cuatro vistas diferenciadas por rol:
-
-1. **Cliente (`/Index`):** selecciona un producto del catálogo disponible, visualiza los restaurantes elegibles ordenados por puntaje multiobjetivo con su tiempo estimado y nivel de carga (además de los locales no elegibles con su motivo), y confirma el pedido eligiendo un restaurante específico o delegando la selección óptima al método.
-2. **Restaurante (`/Restaurante`):** cada cocina administra autónomamente sus propios datos declarados (disponibilidad abierto/cerrado, capacidad máxima, tiempos base de preparación por producto) y libera pedidos completados para habilitar nuevos cupos.
-3. **Administración (`/Admin` — M5):** ajusta dinámicamente los pesos de la función multiobjetivo ($w_1$ tiempo / $w_2$ carga) mediante modos operativos predefinidos (*Normal 60/40*, *Hora Pico 20/80*, *Express 85/15*) o control deslizante fino sin recompilar ni reiniciar el sistema.
-4. **Simulación y Evaluación (`/Simulacion` — Sprint 4):** ejecuta en vivo la experimentación controlada de los 5 escenarios reproducibles comparando la Heurística Multiobjetivo contra FCFS bajo la política activa del Módulo 5, despliega el reparto de carga por restaurante, ejecuta el análisis de sensibilidad de pesos y permite exportar los resultados en formato CSV.
-
-Para la fase actual de prototipo y demostración empírica, los datos de restaurantes, catálogo y estados de pedidos se gestionan en memoria mediante estructuras desacopladas listas para sustituirse por persistencia en PostgreSQL y MongoDB en un despliegue productivo. La suite automatizada cuenta con **82 pruebas unitarias e integración en xUnit** (71 de núcleo M1–M4/FCFS y 11 de experimentación controlada Sprint 4) que verifican el cumplimiento de los requerimientos REQ-01 a REQ-07 y los criterios de calidad ISO/IEC 25010.
+El artefacto opera como una aplicación web **ASP.NET Core (.NET 10)** estructurada alrededor de la biblioteca `AsignacionPedidos` (módulos M1–M4 y motor de simulación) y la capa web del Sprint 3 con persistencia híbrida en **PostgreSQL** (`Npgsql`, tablas `restaurantes` y `pedidos`) y **MongoDB** (`MongoDB.Driver`, colecciones `catalogos_restaurantes` y `configuracion_metodo`). La vista `/Simulacion` y la consola `AsignacionPedidos.Demo` permiten ejecutar tanto la corrida determinista de referencia como la evaluación robusta de 30 semillas (±20 % CR-3) con exportación directa a CSV. La integración final de `Simulacion.cs`, `EscenariosSimulacion.cs`, `PruebasSimulacion.cs` y `/Simulacion` sobre la versión definitiva del Sprint 3 (una vez aplicadas las correcciones del PR #5, incluida la cola persistida en la web) dejará el sistema unificado para la fase de demostración y evaluación empírica.

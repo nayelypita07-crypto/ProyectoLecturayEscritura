@@ -46,6 +46,7 @@ public class PruebasSimulacion
             Assert.Equal(6.0, m.TiempoPromedioEsperaSoloEncoladosMin, 3);
             Assert.Equal(6.0, m.TiempoMaximoEsperaEnColaMin, 3);
             Assert.Equal(10.0, m.TiempoPromedioPreparacionMin, 3);
+            Assert.Equal(10.0, m.TiempoPromedioPreparacionRealMin, 3);
             Assert.Equal(13.0, m.TiempoPromedioTotalMin, 3);               // (10 + 16) / 2
             Assert.Equal(2, m.PedidosConSLA);
             Assert.Equal(1, m.PedidosDentroSLA);
@@ -98,7 +99,7 @@ public class PruebasSimulacion
             {
                 Assert.Equal(0, m.ViolacionesCapacidad);
                 Assert.Equal(m.TotalPedidos, m.PedidosAsignados + m.PedidosEnEsperaAlFinal + m.PedidosSinOpciones);
-                Assert.Equal(0, m.PedidosEnEsperaAlFinal); // todos los pedidos se drenan al terminar el horizonte
+                Assert.Equal(0, m.PedidosEnEsperaAlFinal);
                 Assert.True(m.TotalDecisionesMotor >= m.TotalPedidos);
                 Assert.True(m.TiempoEjecucionPromedioNs >= 0);
             }
@@ -111,7 +112,6 @@ public class PruebasSimulacion
         var e3 = EscenariosSimulacion.CrearEscenario3CuelloDeBotellaAsimetrico();
         var comp = _simulador.Comparar(e3);
 
-        // La heurística debe reducir la desviación estándar de carga respecto a FCFS
         Assert.True(comp.Heuristica.DesviacionEstandarCarga < comp.Fcfs.DesviacionEstandarCarga,
             $"Se esperaba menor desviación de carga en Heurística ({comp.Heuristica.DesviacionEstandarCarga:F4}) " +
             $"que en FCFS ({comp.Fcfs.DesviacionEstandarCarga:F4}).");
@@ -156,7 +156,6 @@ public class PruebasSimulacion
             Assert.Equal(0, r.Metricas.ViolacionesCapacidad);
         });
 
-        // Modo Hora Pico (20/80) prioriza carga vs Modo Express (85/15) que prioriza velocidad
         var horaPico = resultados.Single(r => r.PesoCarga == 0.80);
         var express  = resultados.Single(r => r.PesoTiempo == 0.85);
         Assert.True(horaPico.Metricas.DesviacionEstandarCarga <= express.Metricas.DesviacionEstandarCarga + 0.05);
@@ -170,7 +169,6 @@ public class PruebasSimulacion
 
         Assert.Equal(500, comp.Heuristica.PedidosAsignados);
         Assert.Equal(500, comp.Fcfs.PedidosAsignados);
-        // 500 decisiones deben ejecutarse cómodamente por debajo de 500 ms acumulados
         Assert.True(comp.Heuristica.TiempoEjecucionTotalMs < 500.0,
             $"Tiempo total heurística demasiado alto: {comp.Heuristica.TiempoEjecucionTotalMs:F2} ms");
     }
@@ -187,7 +185,7 @@ public class PruebasSimulacion
         string csv = SimuladorExperimentos.ExportarComparacionesCsv(comparaciones);
         var lineas = csv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
 
-        Assert.Equal(5, lineas.Length); // 1 encabezado + 2 escenarios * 2 métodos
+        Assert.Equal(5, lineas.Length);
         Assert.StartsWith("Escenario,Nombre,Metodo,", lineas[0]);
         Assert.Contains("FCFS", csv);
         Assert.Contains("Heurística", csv);
@@ -216,5 +214,90 @@ public class PruebasSimulacion
         };
 
         Assert.Throws<ArgumentOutOfRangeException>(() => _simulador.Comparar(escenario));
+    }
+
+    // ── Nuevas pruebas: variación ±20 % (CR-3) y réplicas multi-semilla (30) ──
+
+    [Fact]
+    public void Simulador_ConVariacion20Pct_EsReproducibleYDesacoplaEstimadoDeReal()
+    {
+        var e2a = EscenariosSimulacion.CrearEscenario2HoraPico(semilla: 202);
+        var e2b = EscenariosSimulacion.CrearEscenario2HoraPico(semilla: 202);
+
+        var c1 = _simulador.Comparar(e2a, variacionTiempoReal: 0.20);
+        var c2 = _simulador.Comparar(e2b, variacionTiempoReal: 0.20);
+
+        Assert.Equal(0.20, c1.VariacionTiempoReal, 6);
+        Assert.Equal(c1.Heuristica.TiempoPromedioTotalMin, c2.Heuristica.TiempoPromedioTotalMin, 6);
+        Assert.Equal(c1.Heuristica.PorcentajeDentroSLA, c2.Heuristica.PorcentajeDentroSLA, 6);
+        Assert.Equal(0, c1.Heuristica.ViolacionesCapacidad);
+        Assert.Equal(0, c1.Fcfs.ViolacionesCapacidad);
+        // Con ±20 % el tiempo real promedio difiere ligeramente del estimado (o queda acotado en [0.8, 1.2])
+        Assert.InRange(c1.Heuristica.TiempoPromedioPreparacionRealMin,
+            c1.Heuristica.TiempoPromedioPreparacionMin * 0.80,
+            c1.Heuristica.TiempoPromedioPreparacionMin * 1.20);
+    }
+
+    [Fact]
+    public void Simulador_MultiSemilla30Corridas_CalculaPromedioYRangoSinViolaciones()
+    {
+        var res = _simulador.CompararMultiSemilla(
+            EscenariosSimulacion.CrearEscenario2HoraPico,
+            cantidadSemillas: 30,
+            variacionTiempoReal: 0.20,
+            semillaBase: 202);
+
+        Assert.Equal(30, res.CantidadSemillas);
+        Assert.Equal(30, res.Corridas.Count);
+        Assert.Equal(0, res.Heuristica.TotalViolacionesCapacidad);
+        Assert.Equal(0, res.Fcfs.TotalViolacionesCapacidad);
+
+        // Rango válido: Min <= Promedio <= Max
+        Assert.True(res.Heuristica.PorcentajeDentroSLA.Min <= res.Heuristica.PorcentajeDentroSLA.Promedio);
+        Assert.True(res.Heuristica.PorcentajeDentroSLA.Promedio <= res.Heuristica.PorcentajeDentroSLA.Max);
+        Assert.True(res.Heuristica.DesviacionCargaPct.Promedio < res.Fcfs.DesviacionCargaPct.Promedio);
+    }
+
+    [Fact]
+    public void Simulador_SensibilidadMultiSemilla_EvaluaLosTresPerfilesM5()
+    {
+        var perfiles = EscenariosSimulacion.PerfilesOperativosM5();
+        var res = _simulador.EjecutarSensibilidadMultiSemilla(
+            EscenariosSimulacion.CrearEscenario2HoraPico,
+            perfiles,
+            cantidadSemillas: 10,
+            variacionTiempoReal: 0.20,
+            semillaBase: 202);
+
+        Assert.Equal(3, res.Count);
+        Assert.All(res, p =>
+        {
+            Assert.Equal(10, p.Resumen.CantidadSemillas);
+            Assert.Equal(0, p.Resumen.TotalViolacionesCapacidad);
+            Assert.True(p.Resumen.TiempoTotalMin.Min <= p.Resumen.TiempoTotalMin.Max);
+        });
+    }
+
+    [Fact]
+    public void ExportarMultiSemillaCsv_GeneraEncabezadoYFilasCorrectas()
+    {
+        var res = new List<ResultadoMultiSemilla>
+        {
+            _simulador.CompararMultiSemilla(EscenariosSimulacion.CrearEscenario1DemandaBaja, cantidadSemillas: 5, variacionTiempoReal: 0.20, semillaBase: 101)
+        };
+
+        string csv = SimuladorExperimentos.ExportarMultiSemillaCsv(res);
+        var lineas = csv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal(3, lineas.Length); // 1 encabezado + 2 métodos
+        Assert.StartsWith("Escenario,Nombre,Semillas,VariacionPrepPct,", lineas[0]);
+    }
+
+    [Fact]
+    public void Simulador_VariacionTiempoRealInvalida_LanzaExcepcion()
+    {
+        var e1 = EscenariosSimulacion.CrearEscenario1DemandaBaja();
+        Assert.Throws<ArgumentOutOfRangeException>(() => _simulador.Comparar(e1, variacionTiempoReal: -0.1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => _simulador.Comparar(e1, variacionTiempoReal: 1.0));
     }
 }

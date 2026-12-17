@@ -8,12 +8,15 @@ namespace AsignacionPedidos.Web.Pages;
 
 public class SimulacionModel : PageModel
 {
+    public const int CantidadSemillasPorDefecto = 30;
+    public const double VariacionTiempoRealPorDefecto = 0.20;
+
     public ModuloConfiguracion Config { get; }
     private readonly SimuladorExperimentos _simulador = new();
 
-    public List<ResultadoComparacion> Comparaciones { get; private set; } = new();
+    public List<ResultadoMultiSemilla> ResultadosMultiSemilla { get; private set; } = new();
     public ResultadoComparacion? DetalleSeleccionado { get; private set; }
-    public List<ResultadoPerfilSensibilidad> SensibilidadHoraPico { get; private set; } = new();
+    public List<ResultadoSensibilidadMultiSemilla> SensibilidadHoraPico { get; private set; } = new();
     public string EscenarioActivo { get; private set; } = "E3";
 
     public SimulacionModel(ModuloConfiguracion config)
@@ -29,25 +32,38 @@ public class SimulacionModel : PageModel
 
     public IActionResult OnGetExportarCsv()
     {
-        var escenarios = EscenariosSimulacion.ObtenerTodos();
-        var comparaciones = _simulador.CompararTodos(escenarios, Config.ConfiguracionActual);
-        string csv = SimuladorExperimentos.ExportarComparacionesCsv(comparaciones);
+        var resultados = _simulador.CompararTodosMultiSemilla(
+            EscenariosSimulacion.ObtenerFabricasEscenarios(),
+            CantidadSemillasPorDefecto,
+            Config.ConfiguracionActual,
+            VariacionTiempoRealPorDefecto);
+
+        string csv = SimuladorExperimentos.ExportarMultiSemillaCsv(resultados);
         var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
 
-        string nombreArchivo = $"resultados_sprint4_w1_{(Config.ConfiguracionActual.PesoTiempo * 100):F0}_w2_{(Config.ConfiguracionActual.PesoCarga * 100):F0}.csv";
+        string nombreArchivo = $"resultados_sprint4_30semillas_w1_{(Config.ConfiguracionActual.PesoTiempo * 100):F0}_w2_{(Config.ConfiguracionActual.PesoCarga * 100):F0}.csv";
         return File(bytes, "text/csv; charset=utf-8", nombreArchivo);
     }
 
     private void EjecutarSuite()
     {
-        var escenarios = EscenariosSimulacion.ObtenerTodos();
-        Comparaciones = _simulador.CompararTodos(escenarios, Config.ConfiguracionActual);
-        DetalleSeleccionado = Comparaciones.FirstOrDefault(c =>
-            string.Equals(c.CodigoEscenario, EscenarioActivo, StringComparison.OrdinalIgnoreCase))
-            ?? Comparaciones.FirstOrDefault();
+        ResultadosMultiSemilla = _simulador.CompararTodosMultiSemilla(
+            EscenariosSimulacion.ObtenerFabricasEscenarios(),
+            CantidadSemillasPorDefecto,
+            Config.ConfiguracionActual,
+            VariacionTiempoRealPorDefecto);
 
-        var e2 = EscenariosSimulacion.CrearEscenario2HoraPico();
-        SensibilidadHoraPico = _simulador.EjecutarAnalisisSensibilidad(
-            e2, EscenariosSimulacion.PerfilesOperativosM5());
+        var seleccionado = ResultadosMultiSemilla.FirstOrDefault(r =>
+            string.Equals(r.CodigoEscenario, EscenarioActivo, StringComparison.OrdinalIgnoreCase))
+            ?? ResultadosMultiSemilla.FirstOrDefault();
+
+        DetalleSeleccionado = seleccionado?.Corridas.FirstOrDefault();
+
+        SensibilidadHoraPico = _simulador.EjecutarSensibilidadMultiSemilla(
+            EscenariosSimulacion.CrearEscenario2HoraPico,
+            EscenariosSimulacion.PerfilesOperativosM5(),
+            CantidadSemillasPorDefecto,
+            VariacionTiempoRealPorDefecto,
+            semillaBase: 202);
     }
 }

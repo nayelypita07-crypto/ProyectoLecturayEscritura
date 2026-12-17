@@ -63,6 +63,7 @@ public sealed class MetricasRestaurante
 public sealed class MetricasMetodo
 {
     public string NombreMetodo { get; init; } = "";
+    public double VariacionTiempoReal { get; init; }
     public int TotalPedidos { get; init; }
     public int PedidosAsignados { get; init; }
     public int PedidosEnEsperaAlFinal { get; init; }
@@ -78,10 +79,17 @@ public sealed class MetricasMetodo
     /// <summary>Espera máxima registrada en cola (min).</summary>
     public double TiempoMaximoEsperaEnColaMin { get; init; }
 
-    /// <summary>Promedio de tiempo estimado de preparación (min) de los pedidos asignados.</summary>
+    /// <summary>Promedio de tiempo estimado de preparación (min) calculado por M2 para los pedidos asignados.</summary>
     public double TiempoPromedioPreparacionMin { get; init; }
 
-    /// <summary>Promedio de tiempo total (espera en cola + preparación, min) de los pedidos asignados.</summary>
+    /// <summary>
+    /// Promedio de tiempo real de preparación (min) ejecutado por la cocina.
+    /// Coincide con TiempoPromedioPreparacionMin cuando VariacionTiempoReal == 0;
+    /// cuando VariacionTiempoReal > 0 incorpora perturbación uniforme en [1 - δ, 1 + δ] (CR-3).
+    /// </summary>
+    public double TiempoPromedioPreparacionRealMin { get; init; }
+
+    /// <summary>Promedio de tiempo total real (espera en cola + preparación real, min) de los pedidos asignados.</summary>
     public double TiempoPromedioTotalMin { get; init; }
 
     public int PedidosConSLA { get; init; }
@@ -120,6 +128,8 @@ public sealed class ResultadoComparacion
     public string CodigoEscenario { get; init; } = "";
     public string NombreEscenario { get; init; } = "";
     public string DescripcionEscenario { get; init; } = "";
+    public int Semilla { get; init; }
+    public double VariacionTiempoReal { get; init; }
     public double PesoTiempo { get; init; }
     public double PesoCarga { get; init; }
 
@@ -150,11 +160,93 @@ public sealed class ResultadoPerfilSensibilidad
     public MetricasMetodo Metricas { get; init; } = null!;
 }
 
+// ── Estructuras estadísticas para evaluación multi-semilla (30 repeticiones) ──
+
+public sealed class ResumenEstadistico
+{
+    public double Promedio { get; init; }
+    public double Min { get; init; }
+    public double Max { get; init; }
+    public double DesviacionEstandar { get; init; }
+
+    public static ResumenEstadistico Calcular(IReadOnlyList<double> valores)
+    {
+        if (valores.Count == 0)
+            return new ResumenEstadistico();
+
+        double prom = valores.Average();
+        double var = valores.Average(v => (v - prom) * (v - prom));
+        return new ResumenEstadistico
+        {
+            Promedio = prom,
+            Min = valores.Min(),
+            Max = valores.Max(),
+            DesviacionEstandar = Math.Sqrt(var)
+        };
+    }
+}
+
+public sealed class ResumenMetodoMultiSemilla
+{
+    public string NombreMetodo { get; init; } = "";
+    public int CantidadSemillas { get; init; }
+    public double VariacionTiempoReal { get; init; }
+
+    public ResumenEstadistico PedidosEncolados { get; init; } = new();
+    public ResumenEstadistico EsperaEnColaMin { get; init; } = new();
+    public ResumenEstadistico PreparacionEstimadaMin { get; init; } = new();
+    public ResumenEstadistico PreparacionRealMin { get; init; } = new();
+    public ResumenEstadistico TiempoTotalMin { get; init; } = new();
+    public ResumenEstadistico PorcentajeDentroSLA { get; init; } = new();
+    public ResumenEstadistico DesviacionCargaPct { get; init; } = new();
+    public ResumenEstadistico BrechaCargaMaxMinPct { get; init; } = new();
+    public ResumenEstadistico CpuPromedioUs { get; init; } = new();
+    public ResumenEstadistico CpuTotalMs { get; init; } = new();
+    public int TotalViolacionesCapacidad { get; init; }
+}
+
+public sealed class ResultadoMultiSemilla
+{
+    public string CodigoEscenario { get; init; } = "";
+    public string NombreEscenario { get; init; } = "";
+    public string DescripcionEscenario { get; init; } = "";
+    public int CantidadSemillas { get; init; }
+    public double VariacionTiempoReal { get; init; }
+    public double PesoTiempo { get; init; }
+    public double PesoCarga { get; init; }
+
+    public ResumenMetodoMultiSemilla Heuristica { get; init; } = null!;
+    public ResumenMetodoMultiSemilla Fcfs { get; init; } = null!;
+
+    public int SemillasHeuristicaMejorSLA { get; init; }
+    public int SemillasEmpateSLA { get; init; }
+    public int SemillasHeuristicaMejorCarga { get; init; }
+
+    public List<ResultadoComparacion> Corridas { get; init; } = new();
+
+    public double ReduccionEsperaEnColaMin => Fcfs.EsperaEnColaMin.Promedio - Heuristica.EsperaEnColaMin.Promedio;
+    public double ReduccionTiempoTotalMin => Fcfs.TiempoTotalMin.Promedio - Heuristica.TiempoTotalMin.Promedio;
+    public double MejoraSLAPuntosPct => Heuristica.PorcentajeDentroSLA.Promedio - Fcfs.PorcentajeDentroSLA.Promedio;
+    public double ReduccionDesviacionCargaPct =>
+        Fcfs.DesviacionCargaPct.Promedio <= 1e-12
+            ? 0
+            : ((Fcfs.DesviacionCargaPct.Promedio - Heuristica.DesviacionCargaPct.Promedio) / Fcfs.DesviacionCargaPct.Promedio) * 100.0;
+}
+
+public sealed class ResultadoSensibilidadMultiSemilla
+{
+    public string NombrePerfil { get; init; } = "";
+    public double PesoTiempo { get; init; }
+    public double PesoCarga { get; init; }
+    public ResumenMetodoMultiSemilla Resumen { get; init; } = null!;
+}
+
 // ── Simulador de eventos discretos ────────────────────────────────────────────
 
 /// <summary>
 /// Ejecuta experimentos controlados comparando la Heurística Multiobjetivo contra FCFS
 /// sobre copias idénticas de los mismos restaurantes y llegadas de pedidos.
+/// Soporta perturbación en el tiempo real de preparación (CR-3) y réplicas multi-semilla.
 /// </summary>
 public sealed class SimuladorExperimentos
 {
@@ -187,26 +279,34 @@ public sealed class SimuladorExperimentos
     /// Compara la Heurística Multiobjetivo (con la configuración indicada) contra FCFS
     /// en exactamente el mismo escenario.
     /// </summary>
-    public ResultadoComparacion Comparar(EscenarioSimulacion escenario, ConfiguracionHeuristica? config = null)
+    /// <param name="variacionTiempoReal">
+    /// Variación relativa uniforme ±δ sobre el tiempo real de preparación (ej. 0.20 para ±20%).
+    /// 0.0 mantiene el tiempo real igual al estimado por M2.
+    /// </param>
+    public ResultadoComparacion Comparar(
+        EscenarioSimulacion escenario,
+        ConfiguracionHeuristica? config = null,
+        double variacionTiempoReal = 0.0)
     {
         if (escenario == null) throw new ArgumentNullException(nameof(escenario));
+        ValidarVariacion(variacionTiempoReal);
 
         var cfg = ClonarConfiguracion(config ?? new ConfiguracionHeuristica());
-        // Validar pesos antes de ejecutar para reportar errores de forma temprana
         new ModuloEvaluador(cfg, new ModuloEstimador()).ValidarPesos();
 
-        // Warm-up breve para reducir ruido del JIT en la primera medición de TiempoEjecucionNs
         RealizarWarmUp(cfg);
 
-        var metricasHeuristica = EjecutarConHeuristica(escenario, cfg,
-            $"Heurística ({cfg.PesoTiempo * 100:F0}/{cfg.PesoCarga * 100:F0})");
-        var metricasFcfs = EjecutarConFcfs(escenario, "FCFS");
+        var metricasHeuristica = EjecutarConHeuristica(
+            escenario, cfg, $"Heurística ({cfg.PesoTiempo * 100:F0}/{cfg.PesoCarga * 100:F0})", variacionTiempoReal);
+        var metricasFcfs = EjecutarConFcfs(escenario, "FCFS", variacionTiempoReal);
 
         return new ResultadoComparacion
         {
             CodigoEscenario = escenario.Codigo,
             NombreEscenario = escenario.Nombre,
             DescripcionEscenario = escenario.Descripcion,
+            Semilla = escenario.Semilla,
+            VariacionTiempoReal = variacionTiempoReal,
             PesoTiempo = cfg.PesoTiempo,
             PesoCarga = cfg.PesoCarga,
             Heuristica = metricasHeuristica,
@@ -215,26 +315,93 @@ public sealed class SimuladorExperimentos
     }
 
     /// <summary>
-    /// Ejecuta una suite completa de escenarios con la configuración dada.
+    /// Ejecuta una suite completa de escenarios con una sola semilla por escenario.
     /// </summary>
     public List<ResultadoComparacion> CompararTodos(
         IEnumerable<EscenarioSimulacion> escenarios,
-        ConfiguracionHeuristica? config = null)
+        ConfiguracionHeuristica? config = null,
+        double variacionTiempoReal = 0.0)
     {
         if (escenarios == null) throw new ArgumentNullException(nameof(escenarios));
-        return escenarios.Select(e => Comparar(e, config)).ToList();
+        ValidarVariacion(variacionTiempoReal);
+        return escenarios.Select(e => Comparar(e, config, variacionTiempoReal)).ToList();
     }
 
     /// <summary>
-    /// Evalúa un mismo escenario con múltiples perfiles de pesos (M5 / REQ-06)
-    /// para analizar sensibilidad de la heurística.
+    /// Ejecuta un mismo escenario a lo largo de múltiples semillas independientes (por defecto 30)
+    /// con variación en el tiempo real de preparación (por defecto ±20%, CR-3), reportando
+    /// promedio, desviación estándar y rango [mín–máx].
+    /// </summary>
+    public ResultadoMultiSemilla CompararMultiSemilla(
+        Func<int, EscenarioSimulacion> fabricaEscenario,
+        int cantidadSemillas = 30,
+        ConfiguracionHeuristica? config = null,
+        double variacionTiempoReal = 0.20,
+        int semillaBase = 1000)
+    {
+        if (fabricaEscenario == null) throw new ArgumentNullException(nameof(fabricaEscenario));
+        if (cantidadSemillas <= 0)
+            throw new ArgumentOutOfRangeException(nameof(cantidadSemillas), "Debe ejecutarse al menos 1 semilla.");
+        ValidarVariacion(variacionTiempoReal);
+
+        var cfg = ClonarConfiguracion(config ?? new ConfiguracionHeuristica());
+        new ModuloEvaluador(cfg, new ModuloEstimador()).ValidarPesos();
+        RealizarWarmUp(cfg);
+
+        var corridas = new List<ResultadoComparacion>(cantidadSemillas);
+        for (int i = 0; i < cantidadSemillas; i++)
+        {
+            var esc = fabricaEscenario(semillaBase + i);
+            corridas.Add(Comparar(esc, cfg, variacionTiempoReal));
+        }
+
+        var primero = corridas[0];
+        string nombreHeur = $"Heurística ({cfg.PesoTiempo * 100:F0}/{cfg.PesoCarga * 100:F0})";
+
+        return new ResultadoMultiSemilla
+        {
+            CodigoEscenario = primero.CodigoEscenario,
+            NombreEscenario = primero.NombreEscenario,
+            DescripcionEscenario = primero.DescripcionEscenario,
+            CantidadSemillas = cantidadSemillas,
+            VariacionTiempoReal = variacionTiempoReal,
+            PesoTiempo = cfg.PesoTiempo,
+            PesoCarga = cfg.PesoCarga,
+            Heuristica = ResumirMetricas(nombreHeur, corridas.Select(c => c.Heuristica).ToList(), variacionTiempoReal),
+            Fcfs = ResumirMetricas("FCFS", corridas.Select(c => c.Fcfs).ToList(), variacionTiempoReal),
+            SemillasHeuristicaMejorSLA = corridas.Count(c => c.MejoraSLAPuntosPct > 1e-9),
+            SemillasEmpateSLA = corridas.Count(c => Math.Abs(c.MejoraSLAPuntosPct) <= 1e-9),
+            SemillasHeuristicaMejorCarga = corridas.Count(c => c.Heuristica.DesviacionEstandarCarga < c.Fcfs.DesviacionEstandarCarga),
+            Corridas = corridas
+        };
+    }
+
+    /// <summary>
+    /// Ejecuta la suite completa de escenarios en modo multi-semilla (por defecto 30 semillas y ±20%).
+    /// </summary>
+    public List<ResultadoMultiSemilla> CompararTodosMultiSemilla(
+        IEnumerable<(int SemillaBase, Func<int, EscenarioSimulacion> Fabrica)> fabricas,
+        int cantidadSemillas = 30,
+        ConfiguracionHeuristica? config = null,
+        double variacionTiempoReal = 0.20)
+    {
+        if (fabricas == null) throw new ArgumentNullException(nameof(fabricas));
+        return fabricas
+            .Select(f => CompararMultiSemilla(f.Fabrica, cantidadSemillas, config, variacionTiempoReal, f.SemillaBase))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Evalúa un mismo escenario con múltiples perfiles de pesos (M5 / REQ-06) sobre 1 semilla.
     /// </summary>
     public List<ResultadoPerfilSensibilidad> EjecutarAnalisisSensibilidad(
         EscenarioSimulacion escenario,
-        IEnumerable<(string NombrePerfil, ConfiguracionHeuristica Config)> perfiles)
+        IEnumerable<(string NombrePerfil, ConfiguracionHeuristica Config)> perfiles,
+        double variacionTiempoReal = 0.0)
     {
         if (escenario == null) throw new ArgumentNullException(nameof(escenario));
         if (perfiles == null) throw new ArgumentNullException(nameof(perfiles));
+        ValidarVariacion(variacionTiempoReal);
 
         var resultados = new List<ResultadoPerfilSensibilidad>();
         foreach (var (nombre, config) in perfiles)
@@ -243,7 +410,7 @@ public sealed class SimuladorExperimentos
             new ModuloEvaluador(cfg, new ModuloEstimador()).ValidarPesos();
             RealizarWarmUp(cfg);
 
-            var metricas = EjecutarConHeuristica(escenario, cfg, nombre);
+            var metricas = EjecutarConHeuristica(escenario, cfg, nombre, variacionTiempoReal);
             resultados.Add(new ResultadoPerfilSensibilidad
             {
                 NombrePerfil = nombre,
@@ -255,12 +422,57 @@ public sealed class SimuladorExperimentos
         return resultados;
     }
 
+    /// <summary>
+    /// Evalúa la sensibilidad de pesos de M5 (REQ-06) sobre múltiples semillas (por defecto 30)
+    /// y variación de ±20% en el tiempo real de preparación.
+    /// </summary>
+    public List<ResultadoSensibilidadMultiSemilla> EjecutarSensibilidadMultiSemilla(
+        Func<int, EscenarioSimulacion> fabricaEscenario,
+        IEnumerable<(string NombrePerfil, ConfiguracionHeuristica Config)> perfiles,
+        int cantidadSemillas = 30,
+        double variacionTiempoReal = 0.20,
+        int semillaBase = 2000)
+    {
+        if (fabricaEscenario == null) throw new ArgumentNullException(nameof(fabricaEscenario));
+        if (perfiles == null) throw new ArgumentNullException(nameof(perfiles));
+        if (cantidadSemillas <= 0)
+            throw new ArgumentOutOfRangeException(nameof(cantidadSemillas));
+        ValidarVariacion(variacionTiempoReal);
+
+        var escenarios = Enumerable.Range(0, cantidadSemillas)
+            .Select(i => fabricaEscenario(semillaBase + i))
+            .ToList();
+
+        var resultados = new List<ResultadoSensibilidadMultiSemilla>();
+        foreach (var (nombre, config) in perfiles)
+        {
+            var cfg = ClonarConfiguracion(config);
+            new ModuloEvaluador(cfg, new ModuloEstimador()).ValidarPesos();
+            RealizarWarmUp(cfg);
+
+            var metricas = escenarios
+                .Select(esc => EjecutarConHeuristica(esc, cfg, nombre, variacionTiempoReal))
+                .ToList();
+
+            resultados.Add(new ResultadoSensibilidadMultiSemilla
+            {
+                NombrePerfil = nombre,
+                PesoTiempo = cfg.PesoTiempo,
+                PesoCarga = cfg.PesoCarga,
+                Resumen = ResumirMetricas(nombre, metricas, variacionTiempoReal)
+            });
+        }
+        return resultados;
+    }
+
     /// <summary>Ejecuta únicamente la Heurística Multiobjetivo sobre un escenario.</summary>
     public MetricasMetodo EjecutarConHeuristica(
         EscenarioSimulacion escenario,
         ConfiguracionHeuristica? config = null,
-        string? nombreMetodo = null)
+        string? nombreMetodo = null,
+        double variacionTiempoReal = 0.0)
     {
+        ValidarVariacion(variacionTiempoReal);
         var cfg = ClonarConfiguracion(config ?? new ConfiguracionHeuristica());
         var reloj = new RelojSimulado(0);
         var asignador = new AsignadorHeuristico(cfg, reloj);
@@ -271,12 +483,17 @@ public sealed class SimuladorExperimentos
             reloj,
             (pedido, rs) => asignador.Asignar(pedido, rs),
             (rId, rs) => asignador.LiberarYReasignar(rId, rs),
-            () => asignador.ModuloCapacidad.ColaEspera.Count);
+            () => asignador.ModuloCapacidad.ColaEspera.Count,
+            variacionTiempoReal);
     }
 
     /// <summary>Ejecuta únicamente FCFS sobre un escenario.</summary>
-    public MetricasMetodo EjecutarConFcfs(EscenarioSimulacion escenario, string nombreMetodo = "FCFS")
+    public MetricasMetodo EjecutarConFcfs(
+        EscenarioSimulacion escenario,
+        string nombreMetodo = "FCFS",
+        double variacionTiempoReal = 0.0)
     {
+        ValidarVariacion(variacionTiempoReal);
         var reloj = new RelojSimulado(0);
         var asignador = new AsignadorFcfs(reloj);
 
@@ -286,7 +503,8 @@ public sealed class SimuladorExperimentos
             reloj,
             (pedido, rs) => asignador.Asignar(pedido, rs),
             (rId, rs) => asignador.LiberarYReasignar(rId, rs),
-            () => asignador.ColaEspera.Count);
+            () => asignador.ColaEspera.Count,
+            variacionTiempoReal);
     }
 
     private MetricasMetodo EjecutarSimulacion(
@@ -295,13 +513,19 @@ public sealed class SimuladorExperimentos
         RelojSimulado reloj,
         Func<Pedido, List<Restaurante>, Resultado> asignar,
         Func<int, List<Restaurante>, List<Resultado>> liberar,
-        Func<int> contarEnCola)
+        Func<int> contarEnCola,
+        double variacionTiempoReal)
     {
         var restaurantes = escenario.Restaurantes.Select(ClonarRestaurante).ToList();
         var llegadasOrdenadas = escenario.Llegadas
             .OrderBy(l => l.MinutoLlegada)
             .ThenBy(l => l.Pedido.Id)
             .ToList();
+
+        // Pre-genera factores deterministas por Pedido.Id para garantizar equidad exacta
+        // entre Heurística y FCFS cuando hay variación ±δ en el tiempo real de preparación (CR-3).
+        var factoresVariacion = GenerarFactoresVariacion(escenario.Semilla, llegadasOrdenadas, variacionTiempoReal);
+        var slaPorPedido = llegadasOrdenadas.ToDictionary(l => l.Pedido.Id, l => l.Pedido.TiempoComprometido);
 
         var colaEventos = new PriorityQueue<EventoSimulacion, (double, int, long)>(ComparadorEventos);
         long secuencia = 0;
@@ -332,6 +556,7 @@ public sealed class SimuladorExperimentos
         int violacionesCapacidad = 0;
 
         var resultadosFinales = new Dictionary<int, Resultado>();
+        var tiemposRealesPrep = new Dictionary<int, double>();
         var pedidosEncolados = new HashSet<int>();
         var tiemposDecisionNs = new List<long>();
 
@@ -375,7 +600,11 @@ public sealed class SimuladorExperimentos
             if (r.Estado == EstadoPedido.Asignado && r.RestauranteId.HasValue)
             {
                 pedidosPorRestaurante[r.RestauranteId.Value]++;
-                double minutoFin = minutoActual + r.TiempoEstimado;
+                double factor = factoresVariacion[r.PedidoId];
+                double tiempoRealPrep = r.TiempoEstimado * factor;
+                tiemposRealesPrep[r.PedidoId] = tiempoRealPrep;
+
+                double minutoFin = minutoActual + tiempoRealPrep;
                 var evFin = new EventoSimulacion
                 {
                     Minuto = minutoFin,
@@ -421,14 +650,27 @@ public sealed class SimuladorExperimentos
             : 0.0;
         double esperaMax = asignados.Count > 0 ? asignados.Max(r => r.TiempoEsperaEnColaMin) : 0.0;
 
-        double prepProm = asignados.Count > 0 ? asignados.Average(r => r.TiempoEstimado) : 0.0;
+        double prepEstProm = asignados.Count > 0 ? asignados.Average(r => r.TiempoEstimado) : 0.0;
+        double prepRealProm = asignados.Count > 0
+            ? asignados.Average(r => tiemposRealesPrep[r.PedidoId])
+            : 0.0;
         double totalProm = asignados.Count > 0
-            ? asignados.Average(r => r.TiempoEsperaEnColaMin + r.TiempoEstimado)
+            ? asignados.Average(r => r.TiempoEsperaEnColaMin + tiemposRealesPrep[r.PedidoId])
             : 0.0;
 
-        var conSla = asignados.Where(r => r.DentroDelSLA.HasValue).ToList();
-        int dentroSla = conSla.Count(r => r.DentroDelSLA == true);
-        double pctSla = conSla.Count > 0 ? (double)dentroSla / conSla.Count * 100.0 : 0.0;
+        int conSlaCount = 0;
+        int dentroSlaCount = 0;
+        foreach (var r in asignados)
+        {
+            if (slaPorPedido.TryGetValue(r.PedidoId, out var sla) && sla.HasValue)
+            {
+                conSlaCount++;
+                double totalReal = r.TiempoEsperaEnColaMin + tiemposRealesPrep[r.PedidoId];
+                if (totalReal <= sla.Value)
+                    dentroSlaCount++;
+            }
+        }
+        double pctSla = conSlaCount > 0 ? (double)dentroSlaCount / conSlaCount * 100.0 : 0.0;
 
         double horizonteEfectivo = horizonteFin > 0 ? horizonteFin : 1.0;
 
@@ -465,6 +707,7 @@ public sealed class SimuladorExperimentos
         return new MetricasMetodo
         {
             NombreMetodo = nombreMetodo,
+            VariacionTiempoReal = variacionTiempoReal,
             TotalPedidos = llegadasOrdenadas.Count,
             PedidosAsignados = asignados.Count,
             PedidosEnEsperaAlFinal = enEsperaFinal,
@@ -473,10 +716,11 @@ public sealed class SimuladorExperimentos
             TiempoPromedioEsperaEnColaMin = esperaProm,
             TiempoPromedioEsperaSoloEncoladosMin = esperaSoloEncolados,
             TiempoMaximoEsperaEnColaMin = esperaMax,
-            TiempoPromedioPreparacionMin = prepProm,
+            TiempoPromedioPreparacionMin = prepEstProm,
+            TiempoPromedioPreparacionRealMin = prepRealProm,
             TiempoPromedioTotalMin = totalProm,
-            PedidosConSLA = conSla.Count,
-            PedidosDentroSLA = dentroSla,
+            PedidosConSLA = conSlaCount,
+            PedidosDentroSLA = dentroSlaCount,
             PorcentajeDentroSLA = pctSla,
             CargaPromedioGlobal = cargaPromGlobal,
             DesviacionEstandarCarga = desvCarga,
@@ -493,7 +737,7 @@ public sealed class SimuladorExperimentos
         };
     }
 
-    // ── Exportación de resultados (CSV y Markdown) ────────────────────────────
+    // ── Exportación de resultados a CSV ───────────────────────────────────────
 
     public static string ExportarComparacionesCsv(IEnumerable<ResultadoComparacion> comparaciones)
     {
@@ -522,7 +766,7 @@ public sealed class SimuladorExperimentos
                 m.PedidosSinOpciones,
                 m.TiempoPromedioEsperaEnColaMin.ToString("F3", inv),
                 m.TiempoMaximoEsperaEnColaMin.ToString("F3", inv),
-                m.TiempoPromedioPreparacionMin.ToString("F3", inv),
+                m.TiempoPromedioPreparacionRealMin.ToString("F3", inv),
                 m.TiempoPromedioTotalMin.ToString("F3", inv),
                 m.PedidosDentroSLA,
                 m.PedidosConSLA,
@@ -546,19 +790,136 @@ public sealed class SimuladorExperimentos
         return sb.ToString();
     }
 
+    public static string ExportarMultiSemillaCsv(IEnumerable<ResultadoMultiSemilla> resultados)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.AppendLine(
+            "Escenario,Nombre,Semillas,VariacionPrepPct,Metodo,PesoTiempo,PesoCarga," +
+            "EsperaPromMin,EsperaMinMin,EsperaMaxMin," +
+            "TotalPromMin,TotalMinMin,TotalMaxMin," +
+            "SLAPromPct,SLAMinPct,SLAMaxPct," +
+            "DesvCargaPromPct,DesvCargaMinPct,DesvCargaMaxPct," +
+            "BrechaPromPct,CpuPromUs,CpuTotalPromMs,ViolacionesCapacidad");
+
+        void AgregarFila(ResultadoMultiSemilla r, ResumenMetodoMultiSemilla m, double? w1, double? w2)
+        {
+            string w1Str = w1.HasValue ? w1.Value.ToString("F2", inv) : "";
+            string w2Str = w2.HasValue ? w2.Value.ToString("F2", inv) : "";
+            sb.AppendLine(string.Join(",",
+                EscaparCsv(r.CodigoEscenario),
+                EscaparCsv(r.NombreEscenario),
+                r.CantidadSemillas,
+                (r.VariacionTiempoReal * 100).ToString("F0", inv),
+                EscaparCsv(m.NombreMetodo),
+                w1Str,
+                w2Str,
+                m.EsperaEnColaMin.Promedio.ToString("F3", inv),
+                m.EsperaEnColaMin.Min.ToString("F3", inv),
+                m.EsperaEnColaMin.Max.ToString("F3", inv),
+                m.TiempoTotalMin.Promedio.ToString("F3", inv),
+                m.TiempoTotalMin.Min.ToString("F3", inv),
+                m.TiempoTotalMin.Max.ToString("F3", inv),
+                m.PorcentajeDentroSLA.Promedio.ToString("F2", inv),
+                m.PorcentajeDentroSLA.Min.ToString("F2", inv),
+                m.PorcentajeDentroSLA.Max.ToString("F2", inv),
+                m.DesviacionCargaPct.Promedio.ToString("F2", inv),
+                m.DesviacionCargaPct.Min.ToString("F2", inv),
+                m.DesviacionCargaPct.Max.ToString("F2", inv),
+                m.BrechaCargaMaxMinPct.Promedio.ToString("F2", inv),
+                m.CpuPromedioUs.Promedio.ToString("F2", inv),
+                m.CpuTotalMs.Promedio.ToString("F3", inv),
+                m.TotalViolacionesCapacidad));
+        }
+
+        foreach (var r in resultados)
+        {
+            AgregarFila(r, r.Fcfs, null, null);
+            AgregarFila(r, r.Heuristica, r.PesoTiempo, r.PesoCarga);
+        }
+
+        return sb.ToString();
+    }
+
     // ── Helpers privados ──────────────────────────────────────────────────────
+
+    private static ResumenMetodoMultiSemilla ResumirMetricas(
+        string nombreMetodo,
+        List<MetricasMetodo> corridas,
+        double variacionTiempoReal)
+    {
+        return new ResumenMetodoMultiSemilla
+        {
+            NombreMetodo = nombreMetodo,
+            CantidadSemillas = corridas.Count,
+            VariacionTiempoReal = variacionTiempoReal,
+            PedidosEncolados = ResumenEstadistico.Calcular(corridas.Select(m => (double)m.PedidosQueEsperaronEnCola).ToList()),
+            EsperaEnColaMin = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoPromedioEsperaEnColaMin).ToList()),
+            PreparacionEstimadaMin = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoPromedioPreparacionMin).ToList()),
+            PreparacionRealMin = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoPromedioPreparacionRealMin).ToList()),
+            TiempoTotalMin = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoPromedioTotalMin).ToList()),
+            PorcentajeDentroSLA = ResumenEstadistico.Calcular(corridas.Select(m => m.PorcentajeDentroSLA).ToList()),
+            DesviacionCargaPct = ResumenEstadistico.Calcular(corridas.Select(m => m.DesviacionEstandarCarga * 100.0).ToList()),
+            BrechaCargaMaxMinPct = ResumenEstadistico.Calcular(corridas.Select(m => m.BrechaCargaMaxMin * 100.0).ToList()),
+            CpuPromedioUs = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoEjecucionPromedioNs / 1000.0).ToList()),
+            CpuTotalMs = ResumenEstadistico.Calcular(corridas.Select(m => m.TiempoEjecucionTotalMs).ToList()),
+            TotalViolacionesCapacidad = corridas.Sum(m => m.ViolacionesCapacidad)
+        };
+    }
+
+    private static Dictionary<int, double> GenerarFactoresVariacion(
+        int semilla,
+        List<EventoLlegadaPedido> llegadas,
+        double variacion)
+    {
+        var factores = new Dictionary<int, double>(llegadas.Count);
+        if (variacion <= 0.0)
+        {
+            foreach (var l in llegadas)
+                factores[l.Pedido.Id] = 1.0;
+            return factores;
+        }
+
+        var rng = new Random(unchecked(semilla * 397 + 17));
+        foreach (var l in llegadas.OrderBy(x => x.Pedido.Id))
+        {
+            double delta = (rng.NextDouble() * 2.0 - 1.0) * variacion; // [-variacion, +variacion]
+            factores[l.Pedido.Id] = 1.0 + delta;
+        }
+        return factores;
+    }
+
+    private static void ValidarVariacion(double variacionTiempoReal)
+    {
+        if (double.IsNaN(variacionTiempoReal) || double.IsInfinity(variacionTiempoReal)
+            || variacionTiempoReal < 0.0 || variacionTiempoReal >= 1.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(variacionTiempoReal),
+                $"La variación del tiempo real debe estar en [0, 1) (valor recibido: {variacionTiempoReal}).");
+        }
+    }
 
     private static void RealizarWarmUp(ConfiguracionHeuristica cfg)
     {
-        var r = new Restaurante { Id = 1, Nombre = "W", CapacidadMaxima = 2, Disponible = true };
-        r.AgregarProducto("Hamburguesa", 10);
-        var p = new Pedido { Id = 1, Producto = "Hamburguesa", TiempoComprometido = 20 };
+        for (int k = 0; k < 5; k++)
+        {
+            var r = new Restaurante { Id = 1, Nombre = "W", CapacidadMaxima = 1, Disponible = true };
+            r.AgregarProducto("Hamburguesa", 10);
+            var p1 = new Pedido { Id = 1, Producto = "Hamburguesa", TiempoComprometido = 20 };
+            var p2 = new Pedido { Id = 2, Producto = "Hamburguesa", TiempoComprometido = 20 };
 
-        var h = new AsignadorHeuristico(ClonarConfiguracion(cfg), new RelojSimulado(0));
-        h.Asignar(p, new[] { ClonarRestaurante(r) });
+            var rsH = new List<Restaurante> { ClonarRestaurante(r) };
+            var h = new AsignadorHeuristico(ClonarConfiguracion(cfg), new RelojSimulado(0));
+            h.Asignar(p1, rsH);
+            h.Asignar(p2, rsH);
+            h.LiberarYReasignar(1, rsH);
 
-        var f = new AsignadorFcfs(new RelojSimulado(0));
-        f.Asignar(p, new[] { ClonarRestaurante(r) });
+            var rsF = new List<Restaurante> { ClonarRestaurante(r) };
+            var f = new AsignadorFcfs(new RelojSimulado(0));
+            f.Asignar(p1, rsF);
+            f.Asignar(p2, rsF);
+            f.LiberarYReasignar(1, rsF);
+        }
     }
 
     private static double CalcularDesviacionEstandar(List<double> valores)
