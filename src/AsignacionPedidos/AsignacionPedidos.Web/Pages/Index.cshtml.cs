@@ -23,19 +23,29 @@ public class IndexModel : PageModel
         Interfaz = interfaz;
     }
 
-    public void OnGet()
+    public IActionResult OnGet()
     {
+        if (string.IsNullOrEmpty(HttpContext.Session.GetString(LoginModel.RolSessionKey)))
+            return RedirectToPage("/Login");
+
         EvaluacionCompleta = Interfaz.ObtenerVistaCompletaCliente(ProductoSeleccionado);
+        return Page();
     }
 
     public IActionResult OnPostConsultar()
     {
+        if (string.IsNullOrEmpty(HttpContext.Session.GetString(LoginModel.RolSessionKey)))
+            return RedirectToPage("/Login");
+
         EvaluacionCompleta = Interfaz.ObtenerVistaCompletaCliente(ProductoSeleccionado);
         return Page();
     }
 
     public IActionResult OnPostConfirmar()
     {
+        if (string.IsNullOrEmpty(HttpContext.Session.GetString(LoginModel.RolSessionKey)))
+            return RedirectToPage("/Login");
+
         UltimoResultado = Interfaz.ConfirmarPedido(ProductoSeleccionado, RestauranteElegidoId);
         EvaluacionCompleta = Interfaz.ObtenerVistaCompletaCliente(ProductoSeleccionado);
         return Page();
