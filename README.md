@@ -89,7 +89,6 @@ dotnet run --project src/AsignacionPedidos/AsignacionPedidos.Demo -- --sprint4 -
 
 ## Documentación y Entregables (`docs/`)
 
-- [docs/Entregable_Metodologia_DSR.docx](docs/Entregable_Metodologia_DSR.docx): Entregable metodológico final completo (Actividad 3 DSR: gobernanza, arquitectura con diagramas, design rationale, ejecución de Sprints 0–4, operación del artefacto y referencias IEEE).
 - [docs/Resultados_Sprint4.md](docs/Resultados_Sprint4.md): Informe técnico de la experimentación controlada (30 semillas ±20 % + corrida base de 1 semilla), sensibilidad M5, limitaciones metodológicas y matriz de verificación REQ-01 a REQ-07 / ISO/IEC 25010.
 - [docs/resultados_sprint4_30semillas.csv](docs/resultados_sprint4_30semillas.csv) y [docs/resultados_sprint4.csv](docs/resultados_sprint4.csv): Datos tabulares exportados de las simulaciones.
 - [docs/bd_postgres.sql](docs/bd_postgres.sql): Script SQL de creación de tablas y datos iniciales en PostgreSQL.
