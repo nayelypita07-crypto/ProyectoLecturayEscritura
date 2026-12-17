@@ -103,7 +103,8 @@ public class RepositorioPedidosHibrido
                 foreach (var p in cat.Productos)
                 {
                     if (string.IsNullOrWhiteSpace(p.Nombre)) continue;
-                    dictTiempos[p.Nombre] = p.TiempoPreparacionMin;
+                    var tiempoValido = p.TiempoPreparacionMin > 0 ? p.TiempoPreparacionMin : 1;
+                    dictTiempos[p.Nombre] = tiempoValido;
                     dictImgs[p.Nombre] = p.ImagenBase64 ?? "";
                     dictPrecios[p.Nombre] = p.Precio;
                 }
@@ -314,7 +315,8 @@ public class RepositorioPedidosHibrido
 
         using (var cmd = new NpgsqlCommand(@"
             INSERT INTO pedidos (producto, restaurante_elegido_id, restaurante_asignado_id, estado, tiempo_estimado, motivo)
-            VALUES (@prod, @elegido, @asignado, @estado, @tiempo, @motivo)", conn, tx))
+            VALUES (@prod, @elegido, @asignado, @estado, @tiempo, @motivo)
+            RETURNING id", conn, tx))
         {
             cmd.Parameters.AddWithValue("prod", pedido.Producto);
             cmd.Parameters.AddWithValue("elegido", (object?)pedido.RestauranteElegidoId ?? DBNull.Value);
@@ -322,7 +324,12 @@ public class RepositorioPedidosHibrido
             cmd.Parameters.AddWithValue("estado", resultado.Estado.ToString());
             cmd.Parameters.AddWithValue("tiempo", resultado.TiempoEstimado);
             cmd.Parameters.AddWithValue("motivo", resultado.Motivo);
-            cmd.ExecuteNonQuery();
+
+            var idGenerado = cmd.ExecuteScalar();
+            if (idGenerado != null && idGenerado != DBNull.Value)
+            {
+                resultado.PedidoId = Convert.ToInt32(idGenerado);
+            }
         }
 
         if (resultado.Estado == EstadoPedido.Asignado && resultado.RestauranteId.HasValue)

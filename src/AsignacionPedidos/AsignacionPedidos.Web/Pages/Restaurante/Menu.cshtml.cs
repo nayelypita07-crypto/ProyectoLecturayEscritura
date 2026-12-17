@@ -6,10 +6,15 @@ namespace AsignacionPedidos.Web.Pages.Restaurante;
 
 public class MenuModel : PageModel
 {
+    private const long MaxBytesImagen = 300_000;
+
     public ModuloInterfaz Interfaz { get; }
 
     [TempData]
     public string? MensajeGuardado { get; set; }
+
+    [TempData]
+    public string? MensajeError { get; set; }
 
     public MenuModel(ModuloInterfaz interfaz)
     {
@@ -18,7 +23,11 @@ public class MenuModel : PageModel
 
     public IActionResult OnGet()
     {
-        if (string.IsNullOrEmpty(HttpContext.Session.GetString(LoginModel.RolSessionKey)))
+        var rol = HttpContext.Session.GetString(LoginModel.RolSessionKey);
+        if (string.IsNullOrEmpty(rol))
+            return RedirectToPage("/Login");
+
+        if (rol != "Restaurante" && rol != "Admin")
             return RedirectToPage("/Login");
 
         return Page();
@@ -33,8 +42,19 @@ public class MenuModel : PageModel
         string[]? nombresPlatos,
         IFormFile? logoArchivo)
     {
-        if (string.IsNullOrEmpty(HttpContext.Session.GetString(LoginModel.RolSessionKey)))
+        var rol = HttpContext.Session.GetString(LoginModel.RolSessionKey);
+        if (string.IsNullOrEmpty(rol) || (rol != "Restaurante" && rol != "Admin"))
             return RedirectToPage("/Login");
+
+        if (rol == "Restaurante")
+        {
+            var restauranteSesionId = HttpContext.Session.GetInt32(LoginModel.RestauranteSessionKey);
+            if (!restauranteSesionId.HasValue || restauranteSesionId.Value != restauranteId)
+            {
+                MensajeError = "No tienes permiso para modificar el menú de otro restaurante.";
+                return RedirectToPage();
+            }
+        }
 
         var nuevasImagenes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int rechazadasPorTamano = 0;
@@ -49,7 +69,7 @@ public class MenuModel : PageModel
                 var archivoPlato = Request.Form.Files[$"fotoPlato_{i}"];
                 if (archivoPlato != null && archivoPlato.Length > 0)
                 {
-                    if (archivoPlato.Length > 2_500_000)
+                    if (archivoPlato.Length > MaxBytesImagen)
                     {
                         rechazadasPorTamano++;
                         continue;
@@ -62,7 +82,15 @@ public class MenuModel : PageModel
             }
         }
 
-        var logoDataUrl = ConvertirArchivoADataUrl(logoArchivo);
+        bool logoExcedioTamano = false;
+        string? logoDataUrl = null;
+        if (logoArchivo != null && logoArchivo.Length > 0)
+        {
+            if (logoArchivo.Length > MaxBytesImagen)
+                logoExcedioTamano = true;
+            else
+                logoDataUrl = ConvertirArchivoADataUrl(logoArchivo);
+        }
 
         Interfaz.ActualizarConfiguracionRestaurante(
             restauranteId,
@@ -74,16 +102,25 @@ public class MenuModel : PageModel
             logoDataUrl);
 
         var nombreRest = Interfaz.Restaurantes.FirstOrDefault(r => r.Id == restauranteId)?.Nombre ?? "el restaurante";
-        MensajeGuardado = rechazadasPorTamano > 0
-            ? $"Guardado para {nombreRest}, pero {rechazadasPorTamano} foto(s) superaban los 2.5 MB y se omitieron."
-            : $"Menú, tiempos e imágenes actualizados para {nombreRest}.";
+
+        if (logoExcedioTamano || rechazadasPorTamano > 0)
+        {
+            var avisos = new List<string>();
+            if (logoExcedioTamano) avisos.Add("el logo superaba los 300 KB");
+            if (rechazadasPorTamano > 0) avisos.Add($"{rechazadasPorTamano} foto(s) de plato superaban los 300 KB");
+            MensajeGuardado = $"Guardado para {nombreRest}, pero {string.Join(" y ", avisos)} y se omitieron.";
+        }
+        else
+        {
+            MensajeGuardado = $"Menú, tiempos e imágenes actualizados para {nombreRest}.";
+        }
 
         return RedirectToPage();
     }
 
     private static string? ConvertirArchivoADataUrl(IFormFile? archivo)
     {
-        if (archivo == null || archivo.Length == 0 || archivo.Length > 2_500_000)
+        if (archivo == null || archivo.Length == 0 || archivo.Length > MaxBytesImagen)
             return null;
 
         var contentType = archivo.ContentType.ToLowerInvariant();

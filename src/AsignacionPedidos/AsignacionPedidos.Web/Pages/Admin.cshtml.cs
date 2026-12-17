@@ -6,32 +6,51 @@ namespace AsignacionPedidos.Web.Pages;
 
 public class AdminModel : PageModel
 {
-    public ModuloConfiguracion Config { get; }
-    public ModuloInterfaz Interfaz { get; }
+    private readonly ModuloConfiguracion _configService;
 
-    public int PorcentajeTiempo { get; set; }
+    public ModuloInterfaz Interfaz { get; }
+    public int PorcentajeTiempo { get; private set; }
     public string? MensajePolitica { get; set; }
 
-    public AdminModel(ModuloConfiguracion config, ModuloInterfaz interfaz)
+    public AdminModel(ModuloConfiguracion configService, ModuloInterfaz interfaz)
     {
-        Config = config;
+        _configService = configService;
         Interfaz = interfaz;
     }
 
-    public void OnGet()
+    private IActionResult? ValidarRolAdmin()
     {
-        PorcentajeTiempo = (int)Math.Round(Config.ConfiguracionActual.PesoTiempo * 100);
+        var rol = HttpContext.Session.GetString(LoginModel.RolSessionKey);
+        if (string.IsNullOrEmpty(rol) || rol != "Admin")
+            return RedirectToPage("/Login");
+
+        return null;
+    }
+
+    public IActionResult OnGet()
+    {
+        var denegado = ValidarRolAdmin();
+        if (denegado != null) return denegado;
+
+        CargarEstado();
+        return Page();
     }
 
     public IActionResult OnPostAplicarPolitica(int porcentajeTiempo)
     {
-        porcentajeTiempo = Math.Clamp(porcentajeTiempo, 0, 100);
-        double w1 = Math.Round(porcentajeTiempo / 100.0, 2);
-        double w2 = Math.Round(1.0 - w1, 2);
+        var denegado = ValidarRolAdmin();
+        if (denegado != null) return denegado;
 
-        Config.ActualizarPesos(w1, w2);
-        PorcentajeTiempo = porcentajeTiempo;
-        MensajePolitica = $"Política global aplicada: {porcentajeTiempo}% Prioridad Tiempo (w1 = {w1:F2}) y {100 - porcentajeTiempo}% Prioridad Carga (w2 = {w2:F2}).";
+        var clamped = Math.Clamp(porcentajeTiempo, 0, 100);
+        _configService.ActualizarPesosPorcentaje(clamped);
+        MensajePolitica = $"Política actualizada: {clamped}% rapidez de entrega y {100 - clamped}% cuidado de cocina.";
+        CargarEstado();
         return Page();
+    }
+
+    private void CargarEstado()
+    {
+        Interfaz.RefrescarDesdeBases();
+        PorcentajeTiempo = _configService.ObtenerPorcentajeTiempo();
     }
 }

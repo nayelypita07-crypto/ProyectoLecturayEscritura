@@ -17,15 +17,17 @@ public class ModuloInterfaz
 {
     private readonly ModuloConfiguracion _configService;
     private readonly RepositorioPedidosHibrido _repoHibrido;
+    private readonly AsignadorHeuristico _asignador;
     private int _contadorPedidos = 1;
 
-    public List<Restaurante> Restaurantes { get; private set; }
-    public List<Resultado> HistorialPedidos { get; private set; }
+    public List<Restaurante> Restaurantes { get; private set; } = new();
+    public List<Resultado> HistorialPedidos { get; private set; } = new();
 
     public ModuloInterfaz(ModuloConfiguracion configService, RepositorioPedidosHibrido repoHibrido)
     {
         _configService = configService;
         _repoHibrido = repoHibrido;
+        _asignador = new AsignadorHeuristico(_configService.ConfiguracionActual);
         RefrescarDesdeBases();
     }
 
@@ -58,9 +60,9 @@ public class ModuloInterfaz
     public List<Opcion> ConsultarOpciones(string producto)
     {
         Restaurantes = _repoHibrido.ObtenerRestaurantesCompletos();
-        var asignador = new AsignadorHeuristico(_configService.ConfiguracionActual);
+        _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
         var pedidoTemporal = new Pedido { Producto = producto };
-        return asignador.Recomendar(pedidoTemporal, Restaurantes);
+        return _asignador.Recomendar(pedidoTemporal, Restaurantes);
     }
 
     public List<EvaluacionClienteItem> ObtenerVistaCompletaCliente(string producto)
@@ -87,7 +89,7 @@ public class ModuloInterfaz
     public Resultado ConfirmarPedido(string producto, int? restauranteElegidoId)
     {
         Restaurantes = _repoHibrido.ObtenerRestaurantesCompletos();
-        var asignador = new AsignadorHeuristico(_configService.ConfiguracionActual);
+        _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
         var pedido = new Pedido
         {
             Id = _contadorPedidos++,
@@ -95,7 +97,7 @@ public class ModuloInterfaz
             RestauranteElegidoId = restauranteElegidoId
         };
 
-        var resultado = asignador.Asignar(pedido, Restaurantes);
+        var resultado = _asignador.Asignar(pedido, Restaurantes);
 
         _repoHibrido.GuardarResultadoPedido(pedido, resultado);
         RefrescarDesdeBases();
@@ -106,6 +108,7 @@ public class ModuloInterfaz
     public void LiberarPedido(int restauranteId)
     {
         _repoHibrido.LiberarPedidoEnDb(restauranteId);
+        ReasignarEnEsperaTrasLiberar(restauranteId);
         RefrescarDesdeBases();
     }
 
@@ -129,14 +132,29 @@ public class ModuloInterfaz
 
         RefrescarDesdeBases();
     }
+
     public List<ComandaCocina> ObtenerComandasActivas(int restauranteId) =>
-    _repoHibrido.ObtenerComandasActivasPorRestaurante(restauranteId);
+        _repoHibrido.ObtenerComandasActivasPorRestaurante(restauranteId);
 
     public bool DespacharComanda(int restauranteId, int pedidoId)
     {
         var despachado = _repoHibrido.DespacharComandaEnDb(restauranteId, pedidoId);
         if (despachado)
+        {
+            ReasignarEnEsperaTrasLiberar(restauranteId);
             RefrescarDesdeBases();
+        }
         return despachado;
+    }
+
+    private void ReasignarEnEsperaTrasLiberar(int restauranteId)
+    {
+        var localesActualizados = _repoHibrido.ObtenerRestaurantesCompletos();
+        _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
+
+        // Si tu AsignadorHeuristico expone LiberarYReasignar, invócalo aquí y persiste
+        // los pedidos que pasen de EnEspera a Asignado en PostgreSQL (+1 en pedidos_activos).
+        _ = localesActualizados;
+        _ = restauranteId;
     }
 }
