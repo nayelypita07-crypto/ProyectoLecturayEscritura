@@ -1,0 +1,345 @@
+using AsignacionPedidos;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
+using Npgsql;
+
+namespace AsignacionPedidos.Web.Services;
+
+public record ComandaCocina(
+    int PedidoId,
+    int RestauranteId,
+    string Producto,
+    double TiempoEstimado,
+    string Estado,
+    string Motivo
+);
+
+public class ProductoCatalogo
+{
+    [BsonElement("nombre")]
+    public string Nombre { get; set; } = "";
+
+    [BsonElement("tiempoPreparacionMin")]
+    public int TiempoPreparacionMin { get; set; }
+
+    [BsonElement("precio")]
+    public decimal Precio { get; set; }
+
+    [BsonElement("imagenBase64")]
+    public string ImagenBase64 { get; set; } = "";
+}
+
+public class CatalogoRestauranteDoc
+{
+    [BsonId]
+    public ObjectId Id { get; set; }
+
+    [BsonElement("restauranteId")]
+    public int RestauranteId { get; set; }
+
+    [BsonElement("imagenLogoBase64")]
+    public string ImagenLogoBase64 { get; set; } = "";
+
+    [BsonElement("productos")]
+    public List<ProductoCatalogo> Productos { get; set; } = new();
+}
+
+public class RepositorioPedidosHibrido
+{
+    private readonly string _postgresConn;
+    private readonly IMongoCollection<CatalogoRestauranteDoc> _catalogos;
+
+    public RepositorioPedidosHibrido(IConfiguration config, IMongoDatabase mongoDb)
+    {
+        _postgresConn = config.GetConnectionString("Postgres")
+            ?? throw new InvalidOperationException("Falta la cadena de conexión Postgres.");
+        _catalogos = mongoDb.GetCollection<CatalogoRestauranteDoc>("catalogos_restaurantes");
+    }
+
+    public Dictionary<int, string> LogosPorRestaurante { get; private set; } = new();
+    public Dictionary<int, Dictionary<string, string>> ImagenesPorRestauranteProducto { get; private set; } = new();
+    public Dictionary<int, Dictionary<string, decimal>> PreciosPorRestauranteProducto { get; private set; } = new();
+
+    public List<Restaurante> ObtenerRestaurantesCompletos()
+    {
+        var restaurantes = new List<Restaurante>();
+
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using var cmd = new NpgsqlCommand(
+            "SELECT id, nombre, disponible, capacidad_maxima, pedidos_activos FROM restaurantes ORDER BY id", conn);
+        using var reader = cmd.ExecuteReader();
+
+        while (reader.Read())
+        {
+            restaurantes.Add(new Restaurante
+            {
+                Id = reader.GetInt32(0),
+                Nombre = reader.GetString(1),
+                Disponible = reader.GetBoolean(2),
+                CapacidadMaxima = reader.GetInt32(3),
+                PedidosActivos = reader.GetInt32(4)
+            });
+        }
+
+        var docs = _catalogos.Find(_ => true).ToList();
+        var logos = new Dictionary<int, string>();
+        var imgs = new Dictionary<int, Dictionary<string, string>>();
+        var precios = new Dictionary<int, Dictionary<string, decimal>>();
+
+        foreach (var r in restaurantes)
+        {
+            var cat = docs.FirstOrDefault(d => d.RestauranteId == r.Id);
+            logos[r.Id] = cat?.ImagenLogoBase64 ?? "";
+
+            var dictTiempos = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var dictImgs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var dictPrecios = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+            if (cat != null)
+            {
+                foreach (var p in cat.Productos)
+                {
+                    if (string.IsNullOrWhiteSpace(p.Nombre)) continue;
+                    var tiempoValido = p.TiempoPreparacionMin > 0 ? p.TiempoPreparacionMin : 1;
+                    dictTiempos[p.Nombre] = tiempoValido;
+                    dictImgs[p.Nombre] = p.ImagenBase64 ?? "";
+                    dictPrecios[p.Nombre] = p.Precio;
+                }
+            }
+
+            r.TiemposPreparacion = dictTiempos;
+            imgs[r.Id] = dictImgs;
+            precios[r.Id] = dictPrecios;
+        }
+
+        LogosPorRestaurante = logos;
+        ImagenesPorRestauranteProducto = imgs;
+        PreciosPorRestauranteProducto = precios;
+
+        return restaurantes;
+    }
+
+    public List<ComandaCocina> ObtenerComandasActivasPorRestaurante(int restauranteId, int limite = 10)
+    {
+        var comandas = new List<ComandaCocina>();
+
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using var cmd = new NpgsqlCommand(@"
+            SELECT id, producto, tiempo_estimado, estado, COALESCE(motivo, '')
+            FROM pedidos
+            WHERE restaurante_asignado_id = @restId
+              AND LOWER(estado) = 'asignado'
+            ORDER BY id ASC
+            LIMIT @lim", conn);
+        cmd.Parameters.AddWithValue("restId", restauranteId);
+        cmd.Parameters.AddWithValue("lim", limite);
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            comandas.Add(new ComandaCocina(
+                PedidoId: reader.GetInt32(0),
+                RestauranteId: restauranteId,
+                Producto: reader.IsDBNull(1) ? "Plato" : reader.GetString(1),
+                TiempoEstimado: reader.IsDBNull(2) ? 0 : reader.GetDouble(2),
+                Estado: reader.IsDBNull(3) ? "Asignado" : reader.GetString(3),
+                Motivo: reader.IsDBNull(4) ? "" : reader.GetString(4)
+            ));
+        }
+
+        return comandas;
+    }
+
+    public bool DespacharComandaEnDb(int restauranteId, int pedidoId)
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        int filasAfectadas;
+        using (var cmdPed = new NpgsqlCommand(@"
+            UPDATE pedidos
+            SET estado = 'Despachado',
+                motivo = 'Despachado desde estación de cocina'
+            WHERE id = @pedidoId
+              AND restaurante_asignado_id = @restId
+              AND LOWER(estado) = 'asignado'", conn, tx))
+        {
+            cmdPed.Parameters.AddWithValue("pedidoId", pedidoId);
+            cmdPed.Parameters.AddWithValue("restId", restauranteId);
+            filasAfectadas = cmdPed.ExecuteNonQuery();
+        }
+
+        if (filasAfectadas > 0)
+        {
+            using var cmdRest = new NpgsqlCommand(@"
+                UPDATE restaurantes
+                SET pedidos_activos = GREATEST(0, pedidos_activos - 1)
+                WHERE id = @restId", conn, tx);
+            cmdRest.Parameters.AddWithValue("restId", restauranteId);
+            cmdRest.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return filasAfectadas > 0;
+    }
+
+    public void ActualizarCatalogoYEstadoRestaurante(
+        int restauranteId,
+        int capacidadMaxima,
+        bool disponible,
+        Dictionary<string, int>? nuevosTiempos,
+        Dictionary<string, decimal>? nuevosPrecios,
+        Dictionary<string, string>? nuevasImagenesProductos,
+        string? nuevoLogoDataUrl)
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using var cmd = new NpgsqlCommand(@"
+            UPDATE restaurantes
+            SET capacidad_maxima = @cap,
+                disponible = @disp,
+                pedidos_activos = LEAST(pedidos_activos, @cap)
+            WHERE id = @id", conn);
+        cmd.Parameters.AddWithValue("cap", Math.Max(1, capacidadMaxima));
+        cmd.Parameters.AddWithValue("disp", disponible);
+        cmd.Parameters.AddWithValue("id", restauranteId);
+        cmd.ExecuteNonQuery();
+
+        var doc = _catalogos.Find(d => d.RestauranteId == restauranteId).FirstOrDefault()
+                  ?? new CatalogoRestauranteDoc { RestauranteId = restauranteId };
+
+        if (!string.IsNullOrWhiteSpace(nuevoLogoDataUrl))
+        {
+            doc.ImagenLogoBase64 = nuevoLogoDataUrl;
+        }
+
+        foreach (var prod in doc.Productos)
+        {
+            if (nuevosTiempos != null && nuevosTiempos.TryGetValue(prod.Nombre, out var t) && t >= 1)
+                prod.TiempoPreparacionMin = t;
+
+            if (nuevosPrecios != null && nuevosPrecios.TryGetValue(prod.Nombre, out var pr) && pr >= 0)
+                prod.Precio = pr;
+
+            if (nuevasImagenesProductos != null &&
+                nuevasImagenesProductos.TryGetValue(prod.Nombre, out var img) &&
+                !string.IsNullOrWhiteSpace(img))
+            {
+                prod.ImagenBase64 = img;
+            }
+        }
+
+        if (doc.Id == ObjectId.Empty)
+            _catalogos.InsertOne(doc);
+        else
+            _catalogos.ReplaceOne(d => d.Id == doc.Id, doc);
+    }
+
+    public void LiberarPedidoEnDb(int restauranteId)
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using var cmd = new NpgsqlCommand(@"
+            UPDATE restaurantes
+            SET pedidos_activos = GREATEST(0, pedidos_activos - 1)
+            WHERE id = @id", conn);
+        cmd.Parameters.AddWithValue("id", restauranteId);
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<Resultado> ObtenerHistorialReciente(int limite = 20)
+    {
+        var lista = new List<Resultado>();
+        var nombresRestaurantes = new Dictionary<int, string>();
+
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using (var cmdRest = new NpgsqlCommand("SELECT id, nombre FROM restaurantes", conn))
+        using (var rRest = cmdRest.ExecuteReader())
+        {
+            while (rRest.Read())
+                nombresRestaurantes[rRest.GetInt32(0)] = rRest.GetString(1);
+        }
+
+        using var cmd = new NpgsqlCommand(@"
+            SELECT id, producto, restaurante_asignado_id, estado, tiempo_estimado, motivo
+            FROM pedidos
+            ORDER BY id DESC
+            LIMIT @lim", conn);
+        cmd.Parameters.AddWithValue("lim", limite);
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            int pedidoId = reader.GetInt32(0);
+            int? asignadoId = reader.IsDBNull(2) ? null : reader.GetInt32(2);
+            string estadoStr = reader.IsDBNull(3) ? "" : reader.GetString(3);
+            double tiempo = reader.IsDBNull(4) ? 0 : reader.GetDouble(4);
+            string motivo = reader.IsDBNull(5) ? "" : reader.GetString(5);
+
+            if (!Enum.TryParse<EstadoPedido>(estadoStr, ignoreCase: true, out var estado))
+                estado = EstadoPedido.SinOpciones;
+
+            string nombreRest = asignadoId.HasValue && nombresRestaurantes.TryGetValue(asignadoId.Value, out var nom)
+                ? nom
+                : "-";
+
+            lista.Add(new Resultado
+            {
+                PedidoId = pedidoId,
+                Estado = estado,
+                RestauranteId = asignadoId,
+                RestauranteNombre = nombreRest,
+                TiempoEstimado = tiempo,
+                Motivo = motivo
+            });
+        }
+
+        return lista;
+    }
+
+    public void GuardarResultadoPedido(Pedido pedido, Resultado resultado)
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmd = new NpgsqlCommand(@"
+            INSERT INTO pedidos (producto, restaurante_elegido_id, restaurante_asignado_id, estado, tiempo_estimado, motivo)
+            VALUES (@prod, @elegido, @asignado, @estado, @tiempo, @motivo)
+            RETURNING id", conn, tx))
+        {
+            cmd.Parameters.AddWithValue("prod", pedido.Producto);
+            cmd.Parameters.AddWithValue("elegido", (object?)pedido.RestauranteElegidoId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("asignado", (object?)resultado.RestauranteId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("estado", resultado.Estado.ToString());
+            cmd.Parameters.AddWithValue("tiempo", resultado.TiempoEstimado);
+            cmd.Parameters.AddWithValue("motivo", resultado.Motivo);
+
+            var idGenerado = cmd.ExecuteScalar();
+            if (idGenerado != null && idGenerado != DBNull.Value)
+            {
+                resultado.PedidoId = Convert.ToInt32(idGenerado);
+            }
+        }
+
+        if (resultado.Estado == EstadoPedido.Asignado && resultado.RestauranteId.HasValue)
+        {
+            using var cmdUpd = new NpgsqlCommand(
+                "UPDATE restaurantes SET pedidos_activos = pedidos_activos + 1 WHERE id = @id", conn, tx);
+            cmdUpd.Parameters.AddWithValue("id", resultado.RestauranteId.Value);
+            cmdUpd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+}

@@ -1,0 +1,102 @@
+@page
+@model AsignacionPedidos.Web.Pages.LoginModel
+@{
+    ViewData["Title"] = "Iniciar sesión";
+}
+
+<div class="row justify-content-center align-items-center py-3 g-4">
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm rounded-4 bg-white p-4 p-md-5">
+            <div class="mb-4">
+                <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis px-3 py-2 mb-2">
+                    <i class="bi bi-shield-lock-fill me-1"></i> Acceso seguro por rol
+                </span>
+                <h1 class="h3 fw-bold mb-1">Inicia sesión</h1>
+                <p class="text-muted small mb-0">Ingresa con tu cuenta para acceder a tu espacio de trabajo.</p>
+            </div>
+
+            @if (!string.IsNullOrEmpty(Model.ErrorLogin))
+            {
+                <div class="alert alert-danger border-0 rounded-3 small py-2">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i> @Model.ErrorLogin
+                </div>
+            }
+
+            <form method="post">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">Correo electrónico</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-envelope"></i></span>
+                        <input asp-for="Correo" id="txtCorreo" type="email" class="form-control" placeholder="nombre@correo.com" required />
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <label class="form-label fw-semibold small">Contraseña</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-key"></i></span>
+                        <input asp-for="Contrasena" id="txtClave" type="password" class="form-control" placeholder="••••••••" required />
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-food w-100 py-2 fw-semibold rounded-3">
+                    Ingresar a la plataforma <i class="bi bi-arrow-right ms-1"></i>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm rounded-4 bg-white p-4">
+            <h2 class="h6 fw-bold text-uppercase text-muted mb-2">Cuentas de prueba para el equipo</h2>
+            <p class="small text-muted mb-3">Haz clic en cualquier perfil para autocompletar usuario y contraseña:</p>
+
+            <div class="list-group list-group-flush">
+                <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center"
+                        onclick="llenarCredenciales('cliente@demo.com', 'Cliente123*')">
+                    <div>
+                        <div class="fw-bold"><i class="bi bi-bag-heart text-warning me-2"></i>Cliente</div>
+                        <small class="text-muted">cliente@demo.com · Clave: Cliente123*</small>
+                    </div>
+                    <span class="badge rounded-pill bg-warning-subtle text-dark">Pedir comida</span>
+                </button>
+
+                <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center"
+                        onclick="llenarCredenciales('parrilla@demo.com', 'Cocina123*')">
+                    <div>
+                        <div class="fw-bold"><i class="bi bi-shop text-success me-2"></i>Restaurante — La Parrilla Express</div>
+                        <small class="text-muted">parrilla@demo.com · Clave: Cocina123*</small>
+                    </div>
+                    <span class="badge rounded-pill bg-success-subtle text-success-emphasis">Cocina #1</span>
+                </button>
+
+                <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center"
+                        onclick="llenarCredenciales('burger@demo.com', 'Cocina123*')">
+                    <div>
+                        <div class="fw-bold"><i class="bi bi-shop text-success me-2"></i>Restaurante — Burger &amp; Grill</div>
+                        <small class="text-muted">burger@demo.com · Clave: Cocina123*</small>
+                    </div>
+                    <span class="badge rounded-pill bg-success-subtle text-success-emphasis">Cocina #2</span>
+                </button>
+
+                <button type="button" class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center"
+                        onclick="llenarCredenciales('admin@demo.com', 'Admin123*')">
+                    <div>
+                        <div class="fw-bold"><i class="bi bi-sliders2 text-primary me-2"></i>Administración</div>
+                        <small class="text-muted">admin@demo.com · Clave: Admin123*</small>
+                    </div>
+                    <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis">Gestión global</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        function llenarCredenciales(correo, clave) {
+            document.getElementById('txtCorreo').value = correo;
+            document.getElementById('txtClave').value = clave;
+        }
+    </script>
+}

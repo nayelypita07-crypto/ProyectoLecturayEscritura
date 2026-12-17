@@ -1,11 +1,26 @@
+using AsignacionPedidos;
 using AsignacionPedidos.Web.Services;
+using MongoDB.Driver;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddRazorPages();
-builder.Services.AddSingleton<ModuloConfiguracion>();
-builder.Services.AddSingleton<ModuloInterfaz>();
+builder.Services.AddSession();
+
+// Conexión a MongoDB
+builder.Services.AddSingleton<IMongoDatabase>(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var client = new MongoClient(config["MongoDb:ConnectionString"]);
+    return client.GetDatabase(config["MongoDb:DatabaseName"]);
+});
+
+// Repositorios y Módulos 5 y 6
+builder.Services.AddScoped<IRepositorioConfiguracion, RepositorioConfiguracionMongo>();
+builder.Services.AddScoped<AsignacionPedidos.Web.Services.ModuloConfiguracion>();
+builder.Services.AddScoped<AsignacionPedidos.Web.Services.ModuloInterfaz>();
+builder.Services.AddScoped<RepositorioPedidosHibrido>();
 
 var app = builder.Build();
 
@@ -20,6 +35,8 @@ if (!app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.UseRouting();
+
+app.UseSession();
 
 app.UseAuthorization();
 
