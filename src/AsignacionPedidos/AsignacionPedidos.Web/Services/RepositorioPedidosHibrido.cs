@@ -15,6 +15,25 @@ public record ComandaCocina(
     string Motivo
 );
 
+public record ResumenRestauranteDemo(
+    int RestauranteId,
+    string Nombre,
+    int CapacidadMaxima,
+    int PedidosActivos,
+    int PedidosAsignados,
+    int PedidosEnEspera
+);
+
+public record ResumenDemoDb(
+    List<ResumenRestauranteDemo> PorRestaurante,
+    int TotalAsignados,
+    int TotalEnEspera,
+    int TotalEnEsperaSinRestaurante,
+    int TotalSinOpciones,
+    double TiempoEstimadoPromedioMin,
+    double DesviacionOcupacionPct
+);
+
 public class ProductoCatalogo
 {
     [BsonElement("nombre")]
@@ -450,5 +469,132 @@ public class RepositorioPedidosHibrido
 
         tx.Commit();
         return true;
+    }
+
+    /// <summary>
+    /// Lee desde PostgreSQL el resumen de pedidos por restaurante y métricas agregadas tras una demo real.
+    /// </summary>
+    public ResumenDemoDb ObtenerResumenDemoEnDb()
+    {
+        var restaurantes = new List<(int Id, string Nombre, bool Disponible, int Cap, int Activos)>();
+        var asignadosPorRest = new Dictionary<int, int>();
+        var esperaPorRest = new Dictionary<int, int>();
+
+        int totalAsignados = 0;
+        int totalEnEspera = 0;
+        int totalEnEsperaSinRest = 0;
+        int totalSinOpciones = 0;
+        double tiempoPromedio = 0;
+
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+
+        using (var cmdR = new NpgsqlCommand(
+            "SELECT id, nombre, disponible, capacidad_maxima, pedidos_activos FROM restaurantes ORDER BY id", conn))
+        using (var rd = cmdR.ExecuteReader())
+        {
+            while (rd.Read())
+            {
+                restaurantes.Add((
+                    rd.GetInt32(0),
+                    rd.GetString(1),
+                    rd.GetBoolean(2),
+                    rd.GetInt32(3),
+                    rd.GetInt32(4)
+                ));
+            }
+        }
+
+        // Conteo de pedidos por restaurante y estado
+        using (var cmdP = new NpgsqlCommand(@"
+            SELECT COALESCE(restaurante_asignado_id, restaurante_elegido_id, 0) AS rest_id,
+                   LOWER(estado) AS est,
+                   COUNT(*) AS cant
+            FROM pedidos
+            GROUP BY 1, 2", conn))
+        using (var rd = cmdP.ExecuteReader())
+        {
+            while (rd.Read())
+            {
+                int restId = rd.GetInt32(0);
+                string est = rd.GetString(1);
+                int cant = Convert.ToInt32(rd.GetInt64(2));
+
+                if (est == "asignado")
+                {
+                    totalAsignados += cant;
+                    if (restId > 0) asignadosPorRest[restId] = asignadosPorRest.GetValueOrDefault(restId) + cant;
+                }
+                else if (est == "enespera")
+                {
+                    totalEnEspera += cant;
+                    if (restId > 0) esperaPorRest[restId] = esperaPorRest.GetValueOrDefault(restId) + cant;
+                    else totalEnEsperaSinRest += cant;
+                }
+                else if (est == "sinopciones")
+                {
+                    totalSinOpciones += cant;
+                }
+            }
+        }
+
+        // Tiempo estimado promedio sobre pedidos asignados
+        using (var cmdAvg = new NpgsqlCommand(
+            "SELECT COALESCE(AVG(tiempo_estimado), 0) FROM pedidos WHERE LOWER(estado) = 'asignado'", conn))
+        {
+            var val = cmdAvg.ExecuteScalar();
+            if (val != null && val != DBNull.Value)
+                tiempoPromedio = Convert.ToDouble(val);
+        }
+
+        var detalle = restaurantes.Select(r => new ResumenRestauranteDemo(
+            RestauranteId: r.Id,
+            Nombre: r.Nombre,
+            CapacidadMaxima: r.Cap,
+            PedidosActivos: r.Activos,
+            PedidosAsignados: asignadosPorRest.GetValueOrDefault(r.Id),
+            PedidosEnEspera: esperaPorRest.GetValueOrDefault(r.Id)
+        )).ToList();
+
+        // Desviación estándar de la ocupación (%) entre restaurantes abiertos con capacidad > 0
+        var ocupaciones = restaurantes
+            .Where(r => r.Disponible && r.Cap > 0)
+            .Select(r => (double)r.Activos / r.Cap * 100.0)
+            .ToList();
+
+        double desvOcupacion = 0;
+        if (ocupaciones.Count > 0)
+        {
+            double media = ocupaciones.Average();
+            desvOcupacion = Math.Sqrt(ocupaciones.Average(o => (o - media) * (o - media)));
+        }
+
+        return new ResumenDemoDb(
+            PorRestaurante: detalle,
+            TotalAsignados: totalAsignados,
+            TotalEnEspera: totalEnEspera,
+            TotalEnEsperaSinRestaurante: totalEnEsperaSinRest,
+            TotalSinOpciones: totalSinOpciones,
+            TiempoEstimadoPromedioMin: tiempoPromedio,
+            DesviacionOcupacionPct: desvOcupacion
+        );
+    }
+
+    /// <summary>
+    /// Limpia la tabla de pedidos y restablece pedidos_activos = 0 para pruebas controladas.
+    /// </summary>
+    public void ReiniciarEntornoPruebasEnDb()
+    {
+        using var conn = new NpgsqlConnection(_postgresConn);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+
+        using (var cmdDel = new NpgsqlCommand("DELETE FROM pedidos", conn, tx))
+            cmdDel.ExecuteNonQuery();
+
+        using (var cmdReset = new NpgsqlCommand("UPDATE restaurantes SET pedidos_activos = 0", conn, tx))
+            cmdReset.ExecuteNonQuery();
+
+        tx.Commit();
     }
 }
