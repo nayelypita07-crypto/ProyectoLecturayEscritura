@@ -18,7 +18,6 @@ public class ModuloInterfaz
     private readonly ModuloConfiguracion _configService;
     private readonly RepositorioPedidosHibrido _repoHibrido;
     private readonly AsignadorHeuristico _asignador;
-    private int _contadorPedidos = 1;
 
     public List<Restaurante> Restaurantes { get; private set; } = new();
     public List<Resultado> HistorialPedidos { get; private set; } = new();
@@ -35,8 +34,6 @@ public class ModuloInterfaz
     {
         Restaurantes = _repoHibrido.ObtenerRestaurantesCompletos();
         HistorialPedidos = _repoHibrido.ObtenerHistorialReciente(20);
-        if (HistorialPedidos.Count > 0)
-            _contadorPedidos = HistorialPedidos.Max(h => h.PedidoId) + 1;
     }
 
     public string ObtenerLogoRestaurante(int restauranteId) =>
@@ -89,11 +86,9 @@ public class ModuloInterfaz
     public Resultado ConfirmarPedido(string producto, int? restauranteElegidoId)
     {
         Restaurantes = _repoHibrido.ObtenerRestaurantesCompletos();
-        _asignador.ActualizarConfiguracion(_configService.ConfiguracionActual);
         var asignadorTemporal = new AsignadorHeuristico(_configService.ConfiguracionActual);
         var pedido = new Pedido
         {
-            Id = _contadorPedidos++,
             Producto = producto,
             RestauranteElegidoId = restauranteElegidoId
         };
