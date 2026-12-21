@@ -334,10 +334,34 @@ public class RepositorioPedidosHibrido
 
         if (resultado.Estado == EstadoPedido.Asignado && resultado.RestauranteId.HasValue)
         {
-            using var cmdUpd = new NpgsqlCommand(
-                "UPDATE restaurantes SET pedidos_activos = pedidos_activos + 1 WHERE id = @id", conn, tx);
+            // Reserva atómica de cupo: PostgreSQL bloquea la fila del restaurante hasta el Commit/Rollback
+            using var cmdUpd = new NpgsqlCommand(@"
+                UPDATE restaurantes
+                SET pedidos_activos = pedidos_activos + 1
+                WHERE id = @id
+                  AND disponible = TRUE
+                  AND pedidos_activos < capacidad_maxima", conn, tx);
             cmdUpd.Parameters.AddWithValue("id", resultado.RestauranteId.Value);
-            cmdUpd.ExecuteNonQuery();
+            int filasCupo = cmdUpd.ExecuteNonQuery();
+
+            if (filasCupo == 0)
+            {
+                const string motivoEspera = "El cupo se ocupó mientras se confirmaba: pedido en cola de espera";
+                using var cmdEspera = new NpgsqlCommand(@"
+                    UPDATE pedidos
+                    SET estado = 'EnEspera',
+                        restaurante_asignado_id = NULL,
+                        motivo = @motivo
+                    WHERE id = @pedidoId", conn, tx);
+                cmdEspera.Parameters.AddWithValue("motivo", motivoEspera);
+                cmdEspera.Parameters.AddWithValue("pedidoId", resultado.PedidoId);
+                cmdEspera.ExecuteNonQuery();
+
+                resultado.Estado = EstadoPedido.EnEspera;
+                resultado.RestauranteId = null;
+                resultado.RestauranteNombre = "-";
+                resultado.Motivo = motivoEspera;
+            }
         }
 
         tx.Commit();
@@ -376,6 +400,30 @@ public class RepositorioPedidosHibrido
         conn.Open();
         using var tx = conn.BeginTransaction();
 
+        // 1. Reserva condicional del cupo antes de promover el pedido
+        if (resultado.Estado == EstadoPedido.Asignado)
+        {
+            if (!resultado.RestauranteId.HasValue)
+            {
+                tx.Rollback();
+                return false;
+            }
+
+            using var cmdRest = new NpgsqlCommand(@"
+                UPDATE restaurantes
+                SET pedidos_activos = pedidos_activos + 1
+                WHERE id = @id
+                  AND disponible = TRUE
+                  AND pedidos_activos < capacidad_maxima", conn, tx);
+            cmdRest.Parameters.AddWithValue("id", resultado.RestauranteId.Value);
+            if (cmdRest.ExecuteNonQuery() == 0)
+            {
+                tx.Rollback();
+                return false;
+            }
+        }
+
+        // 2. Promueve el pedido solo si sigue en espera; si ya fue procesado, revierte el cupo reservado
         int filas;
         using (var cmd = new NpgsqlCommand(@"
             UPDATE pedidos
@@ -394,15 +442,13 @@ public class RepositorioPedidosHibrido
             filas = cmd.ExecuteNonQuery();
         }
 
-        if (filas > 0 && resultado.Estado == EstadoPedido.Asignado && resultado.RestauranteId.HasValue)
+        if (filas == 0)
         {
-            using var cmdRest = new NpgsqlCommand(
-                "UPDATE restaurantes SET pedidos_activos = pedidos_activos + 1 WHERE id = @id", conn, tx);
-            cmdRest.Parameters.AddWithValue("id", resultado.RestauranteId.Value);
-            cmdRest.ExecuteNonQuery();
+            tx.Rollback();
+            return false;
         }
 
         tx.Commit();
-        return filas > 0;
+        return true;
     }
 }
