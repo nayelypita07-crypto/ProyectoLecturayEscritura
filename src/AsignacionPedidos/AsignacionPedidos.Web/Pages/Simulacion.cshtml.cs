@@ -17,6 +17,7 @@ public class SimulacionModel : PageModel
     public List<ResultadoMultiSemilla> ResultadosMultiSemilla { get; private set; } = new();
     public ResultadoComparacion? DetalleSeleccionado { get; private set; }
     public List<ResultadoSensibilidadMultiSemilla> SensibilidadHoraPico { get; private set; } = new();
+    public List<ResultadoSensibilidadMultiSemilla> SensibilidadSaturacion { get; private set; } = new();
     public string EscenarioActivo { get; private set; } = "E3";
 
     public SimulacionModel(ModuloConfiguracion config)
@@ -65,5 +66,12 @@ public class SimulacionModel : PageModel
             CantidadSemillasPorDefecto,
             VariacionTiempoRealPorDefecto,
             semillaBase: 202);
+
+        SensibilidadSaturacion = _simulador.EjecutarSensibilidadMultiSemilla(
+            EscenariosSimulacion.CrearEscenario6Saturacion1000,
+            EscenariosSimulacion.PerfilesOperativosM5(),
+            CantidadSemillasPorDefecto,
+            VariacionTiempoRealPorDefecto,
+            semillaBase: 606);
     }
 }
