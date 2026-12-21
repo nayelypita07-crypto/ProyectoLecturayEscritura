@@ -159,7 +159,7 @@
 }
 
 <!-- Análisis de Sensibilidad de M5 en E2 (30 semillas, ±20%) -->
-<div class="card card-clean bg-white p-4">
+<div class="card card-clean bg-white p-4 mb-4">
     <h5 class="fw-bold mb-1 pb-2 border-bottom">3. Análisis de Sensibilidad de Pesos (Módulo 5 / REQ-06 en E2 — 30 Semillas, ±20%)</h5>
     <p class="small text-muted mb-3">
         Efecto de los 3 modos operativos del Módulo 5 promediado sobre 30 semillas independientes con variación ±20% en preparación.
@@ -180,6 +180,45 @@
             </thead>
             <tbody>
                 @foreach (var p in Model.SensibilidadHoraPico)
+                {
+                    var m = p.Resumen;
+                    <tr>
+                        <td class="fw-semibold">@p.NombrePerfil</td>
+                        <td><code>@p.PesoTiempo.ToString("F2") / @p.PesoCarga.ToString("F2")</code></td>
+                        <td class="text-end">@m.EsperaEnColaMin.Promedio.ToString("F2") <small class="text-muted">[@m.EsperaEnColaMin.Min.ToString("F2")–@m.EsperaEnColaMin.Max.ToString("F2")]</small></td>
+                        <td class="text-end fw-semibold">@m.TiempoTotalMin.Promedio.ToString("F2") <small class="text-muted fw-normal">[@m.TiempoTotalMin.Min.ToString("F2")–@m.TiempoTotalMin.Max.ToString("F2")]</small></td>
+                        <td class="text-end">@m.PorcentajeDentroSLA.Promedio.ToString("F1")% <small class="text-muted">[@m.PorcentajeDentroSLA.Min.ToString("F1")–@m.PorcentajeDentroSLA.Max.ToString("F1")]</small></td>
+                        <td class="text-end">@m.DesviacionCargaPct.Promedio.ToString("F1")% <small class="text-muted">[@m.DesviacionCargaPct.Min.ToString("F1")–@m.DesviacionCargaPct.Max.ToString("F1")]</small></td>
+                        <td class="text-end">@m.BrechaCargaMaxMinPct.Promedio.ToString("F1")%</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Saturación E6: 1 000 pedidos, comparación de los 3 modos -->
+<div class="card card-clean bg-white p-4">
+    <h5 class="fw-bold mb-1 pb-2 border-bottom">4. Saturación: 1 000 pedidos, comparación de los 3 modos</h5>
+    <p class="small text-muted mb-3">
+        Comparación de los 3 modos operativos en el escenario E6 (1 000 pedidos, 20 restaurantes, 30 semillas independientes con variación ±20% en preparación).
+    </p>
+
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Perfil Operativo</th>
+                    <th>Pesos (w1 / w2)</th>
+                    <th class="text-end">Espera Prom. [rango] (min)</th>
+                    <th class="text-end">Total Prom. [rango] (min)</th>
+                    <th class="text-end">Cumpl. SLA [rango] (%)</th>
+                    <th class="text-end">Desv. Carga [rango] (%)</th>
+                    <th class="text-end">Brecha Prom. (%)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in Model.SensibilidadSaturacion)
                 {
                     var m = p.Resumen;
                     <tr>

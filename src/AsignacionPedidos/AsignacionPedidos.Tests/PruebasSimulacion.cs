@@ -300,4 +300,20 @@ public class PruebasSimulacion
         Assert.Throws<ArgumentOutOfRangeException>(() => _simulador.Comparar(e1, variacionTiempoReal: -0.1));
         Assert.Throws<ArgumentOutOfRangeException>(() => _simulador.Comparar(e1, variacionTiempoReal: 1.0));
     }
+
+    [Fact]
+    public void Escenario6_Saturacion1000_NoViolaCapacidad()
+    {
+        var e6 = EscenariosSimulacion.CrearEscenario6Saturacion1000();
+
+        Assert.Equal(1000, e6.Llegadas.Count);
+        Assert.Equal(20, e6.Restaurantes.Count);
+
+        var comp = _simulador.Comparar(e6);
+
+        Assert.Equal(1000, comp.Heuristica.TotalPedidos);
+        Assert.Equal(1000, comp.Fcfs.TotalPedidos);
+        Assert.Equal(0, comp.Heuristica.ViolacionesCapacidad);
+        Assert.Equal(0, comp.Fcfs.ViolacionesCapacidad);
+    }
 }

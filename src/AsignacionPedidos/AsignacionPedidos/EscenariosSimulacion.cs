@@ -301,11 +301,74 @@ public static class EscenariosSimulacion
         };
     }
 
+    /// <summary>
+    /// E6 — Saturación Hora Pico (1 000 pedidos): 20 restaurantes con alta frecuencia de llegadas (~7 ped/min).
+    /// No se incluye en ObtenerTodos() ni en ObtenerFabricasEscenarios() para mantener los 5 escenarios base.
+    /// </summary>
+    public static EscenarioSimulacion CrearEscenario6Saturacion1000(int semilla = 606)
+    {
+        var rng = new Random(semilla);
+
+        var restaurantes = new List<Restaurante>();
+        for (int r = 1; r <= 20; r++)
+        {
+            int cap = r <= 6 ? 3 : (r <= 14 ? 5 : 7);
+            int tHamb = 8 + (r % 5);
+            int tPapas = 4 + (r % 3);
+            int tPollo = 10 + (r % 4);
+
+            var rest = CrearRest(r, $"Restaurante {r:D2}", cap,
+                ("Hamburguesa", tHamb), ("Papas", tPapas), ("Pollo", tPollo));
+
+            if (r % 2 == 0)
+                rest.AgregarProducto("Pizza", 13 + (r % 4));
+
+            restaurantes.Add(rest);
+        }
+
+        var productos = new[] { "Hamburguesa", "Papas", "Pollo", "Pizza" };
+        var llegadas = new List<EventoLlegadaPedido>();
+        double minuto = 0.0;
+
+        for (int i = 1; i <= 1000; i++)
+        {
+            minuto += 0.08 + rng.NextDouble() * 0.12; // ~7 pedidos/min
+            string prod = productos[rng.Next(productos.Length)];
+            int? elegido = rng.NextDouble() < 0.15 ? rng.Next(1, 21) : null;
+            if (elegido.HasValue && prod == "Pizza" && elegido.Value % 2 != 0)
+                prod = "Hamburguesa";
+
+            double sla = prod == "Pizza" ? 28.0 : (prod == "Pollo" ? 24.0 : 20.0);
+
+            llegadas.Add(new EventoLlegadaPedido
+            {
+                MinutoLlegada = Math.Round(minuto, 2),
+                Pedido = new Pedido
+                {
+                    Id = i,
+                    Producto = prod,
+                    RestauranteElegidoId = elegido,
+                    TiempoComprometido = sla
+                }
+            });
+        }
+
+        return new EscenarioSimulacion
+        {
+            Codigo = "E6",
+            Nombre = "Saturación Hora Pico (1 000 pedidos)",
+            Descripcion = "1 000 pedidos en 20 restaurantes con capacidades heterogéneas (3–7) y alta saturación (~7 pedidos/min).",
+            Semilla = semilla,
+            Restaurantes = restaurantes,
+            Llegadas = llegadas
+        };
+    }
+
     public static List<(string NombrePerfil, ConfiguracionHeuristica Config)> PerfilesOperativosM5() => new()
     {
-        ("Modo Normal (60/40)",    new ConfiguracionHeuristica { PesoTiempo = 0.60, PesoCarga = 0.40 }),
-        ("Modo Hora Pico (20/80)", new ConfiguracionHeuristica { PesoTiempo = 0.20, PesoCarga = 0.80 }),
-        ("Modo Express (85/15)",   new ConfiguracionHeuristica { PesoTiempo = 0.85, PesoCarga = 0.15 })
+        ("Equilibrado (60/40)",    new ConfiguracionHeuristica { PesoTiempo = 0.60, PesoCarga = 0.40 }),
+        ("Hora Pico (20/80)",      new ConfiguracionHeuristica { PesoTiempo = 0.20, PesoCarga = 0.80 }),
+        ("Entrega Rápida (85/15)", new ConfiguracionHeuristica { PesoTiempo = 0.85, PesoCarga = 0.15 })
     };
 
     private static Restaurante CrearRest(int id, string nombre, int capacidad,
